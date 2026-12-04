@@ -72,6 +72,7 @@ export default function SpeakerPanel() {
   const [editPlayer, setEditPlayer] = useState<Player | null>(null)
   const [assistSide, setAssistSide] = useState<Side | null>(null)
   const [entryView, setEntryView]   = useState<'list' | 'pitch'>('list')
+  const [eventsOpen, setEventsOpen] = useState(false)   // συρόμενο πάνελ «Περιγραφή» από δεξιά
   const [pitchSide, setPitchSide]   = useState<Side>('a')
   const [subMode, setSubMode]       = useState<{ side: Side; out: string | null } | null>(null)
   const [report, setReport]   = useState(false)
@@ -775,7 +776,7 @@ export default function SpeakerPanel() {
             </div>
           ) : (
             /* Λίστα: ονόματα ανά ομάδα */
-            <div className="px-3.5 pb-2 shrink-0 max-h-[42vh] overflow-y-auto">
+            <div className="px-3.5 pb-2 flex-1 min-h-0 overflow-y-auto">
               <div className="grid grid-cols-2 gap-2 items-start">
                 <TeamGrid name={match.team_a_data?.name}
                   players={hasLineupLive ? activeA.filter(p => startersLiveA.includes(p.player_id)) : activeA}
@@ -831,20 +832,48 @@ export default function SpeakerPanel() {
             </div>
           )}
 
-          {/* Περιγραφή */}
-          <div style={{ overflowAnchor: 'none' }}
-            className={`px-3.5 pb-3 overflow-y-auto
-            ${entryView === 'pitch' && hasLineupLive ? 'shrink-0 max-h-[17vh]' : 'flex-1'}`}>
-            <div className="flex items-center gap-2">
-              <div className="flex-1"><SectionLabel>Περιγραφή</SectionLabel></div>
+          {/* Κουμπί-λαβή: ανοίγει τις φάσεις (Περιγραφή) από δεξιά */}
+          {!eventsOpen && (
+            <button onClick={() => setEventsOpen(true)}
+              className="fixed top-1/2 right-0 -translate-y-1/2 z-30 flex flex-col items-center gap-1.5
+                bg-brand text-white rounded-l-xl pl-2 pr-1.5 py-3 shadow-lg active:opacity-90">
+              <span className="text-[15px]">📋</span>
+              <span className="text-[9px] font-extrabold tracking-wide"
+                style={{ writingMode: 'vertical-rl' }}>ΦΑΣΕΙΣ</span>
+              {(events.length + (match.subs?.length ?? 0)) > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-white text-brand
+                  text-[10px] font-black grid place-items-center tnum">
+                  {events.length + (match.subs?.length ?? 0)}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Backdrop */}
+          {eventsOpen && (
+            <div onClick={() => setEventsOpen(false)} className="fixed inset-0 z-30 bg-black/50" />
+          )}
+
+          {/* Συρόμενο πάνελ «Περιγραφή» (φάσεις) από δεξιά */}
+          <div className={`fixed inset-y-0 right-0 z-40 w-[90%] max-w-[420px] bg-pitch
+            border-l border-chalk/[0.08] shadow-2xl flex flex-col
+            transform transition-transform duration-300
+            ${eventsOpen ? 'translate-x-0' : 'translate-x-full'}`}>
+            <div className="flex items-center gap-2 px-3.5 py-3 border-b border-chalk/[0.06] shrink-0">
+              <SectionLabel>Περιγραφή</SectionLabel>
+              <div className="flex-1" />
               {events.length > 0 && (
                 <button onClick={undoLast}
-                  className="mb-2.5 shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg
                     bg-chalk/[0.05] text-silver text-[11px] font-bold active:bg-chalk/10">
                   ↶ Αναίρεση
                 </button>
               )}
+              <button onClick={() => setEventsOpen(false)}
+                className="w-8 h-8 rounded-lg bg-chalk/[0.06] text-silver grid place-items-center
+                  text-[14px] active:bg-chalk/10">✕</button>
             </div>
+            <div style={{ overflowAnchor: 'none' }} className="flex-1 overflow-y-auto px-3.5 py-3">
             {!events.length && !(match.subs?.length) ? (
               <p className="text-dim text-[13px] text-center py-9">
                 Πάτα παίκτη για να καταχωρήσεις φάση.
@@ -929,6 +958,7 @@ export default function SpeakerPanel() {
                 })}
               </div>
             )}
+            </div>
           </div>
 
           <div className="px-3.5 pt-2 pb-6 flex flex-col gap-2 shrink-0">
