@@ -5,6 +5,14 @@ import { Avatar, Loading, Empty } from '@/app/ui'
 import { Modal, Field, Select, SaveBtn } from '../ui'
 import toast from 'react-hot-toast'
 import type { Player, Team } from '@/lib/types'
+import { removePlayersSafe } from '@/lib/players'
+
+// Μήνυμα ανάλογα με το τι έγινε (διαγραφή vs απενεργοποίηση για διατήρηση γκολ)
+function removedMsg(r: { deleted: number; deactivated: number }) {
+  if (r.deactivated && r.deleted) return `Διαγράφηκαν ${r.deleted} · ${r.deactivated} έγιναν ανενεργοί (έχουν γκολ/φάσεις)`
+  if (r.deactivated) return `${r.deactivated === 1 ? 'Έγινε ανενεργός' : `${r.deactivated} έγιναν ανενεργοί`} (διατηρούνται τα γκολ/φάσεις)`
+  return r.deleted === 1 ? 'Διαγράφηκε' : `Διαγράφηκαν ${r.deleted}`
+}
 
 export default function AdminPlayers() {
   const supabase = createClient()
@@ -39,19 +47,19 @@ export default function AdminPlayers() {
   useEffect(() => { fetchPlayers(team) }, [team])
 
   async function remove(id: string) {
-    if (!confirm('Διαγραφή παίκτη;')) return
-    const { error } = await supabase.from('players').delete().eq('player_id', id)
-    if (error) return toast.error('Δεν διαγράφηκε')
-    toast.success('Διαγράφηκε'); fetchPlayers(team)
+    if (!confirm('Διαγραφή παίκτη;\n(Αν έχει γκολ/φάσεις, θα γίνει ανενεργός ώστε να μη χαθούν.)')) return
+    const res = await removePlayersSafe(supabase, [id])
+    if (!res.ok) return toast.error('Δεν έγινε: ' + res.error)
+    toast.success(removedMsg(res.result)); fetchPlayers(team)
   }
 
   async function removeMany() {
     const ids = [...sel]
     if (!ids.length) return
-    if (!confirm(`Διαγραφή ${ids.length} παικτών;`)) return
-    const { error } = await supabase.from('players').delete().in('player_id', ids)
-    if (error) return toast.error('Δεν διαγράφηκαν: ' + error.message)
-    toast.success(`Διαγράφηκαν ${ids.length}`)
+    if (!confirm(`Διαγραφή ${ids.length} παικτών;\n(Όσοι έχουν γκολ/φάσεις θα γίνουν ανενεργοί ώστε να μη χαθούν.)`)) return
+    const res = await removePlayersSafe(supabase, ids)
+    if (!res.ok) return toast.error('Δεν έγινε: ' + res.error)
+    toast.success(removedMsg(res.result))
     setSel(new Set()); setSelMode(false); fetchPlayers(team)
   }
 

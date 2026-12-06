@@ -16,6 +16,7 @@ import LineupPitch, { shortName } from '@/app/lineup-pitch'
 import ReportSheet from './report'
 import { notifyPush } from '@/lib/push'
 import { fmtDay } from '@/lib/time'
+import { removePlayersSafe } from '@/lib/players'
 import { downloadVersusCard, themeForLeague } from '@/app/admin/post/versus-card'
 import toast from 'react-hot-toast'
 import type { Period, EventType, Player } from '@/lib/types'
@@ -1520,9 +1521,9 @@ function LineupBuilder({
   async function deletePlayer(p: Player) {
     if (!confirm(`Αφαίρεση του «${p.full_name}» από το ρόστερ;`)) return
     setBusy(true)
-    const { error } = await supabase.from('players').delete().eq('player_id', p.player_id)
+    const res = await removePlayersSafe(supabase, [p.player_id])
     setBusy(false)
-    if (error) { toast.error('Δεν αφαιρέθηκε (ίσως έχει φάσεις)'); return }
+    if (!res.ok) { toast.error('Δεν αφαιρέθηκε: ' + res.error); return }
     setRoster(roster.filter((x: Player) => x.player_id !== p.player_id))
     setLine(line.map(x => (x === p.player_id ? null : x)))
     setBench(bench.filter(b => b !== p.player_id))
@@ -1803,9 +1804,9 @@ function SquadPicker({
   async function deletePlayer(p: Player) {
     if (!confirm(`Αφαίρεση του «${p.full_name}» από το ρόστερ;`)) return
     setBusy(true)
-    const { error } = await supabase.from('players').delete().eq('player_id', p.player_id)
+    const res = await removePlayersSafe(supabase, [p.player_id])
     setBusy(false)
-    if (error) { toast.error('Δεν αφαιρέθηκε (ίσως έχει φάσεις)'); return }
+    if (!res.ok) { toast.error('Δεν αφαιρέθηκε: ' + res.error); return }
     setRoster(roster.filter((x: Player) => x.player_id !== p.player_id))
     const next = new Set(set); next.delete(p.player_id); setSet(next)
     toast.success('Αφαιρέθηκε')

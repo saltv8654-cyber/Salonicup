@@ -6,6 +6,7 @@ import { Modal, Field, Select, SaveBtn, LogoUpload } from '../ui'
 import { MAX_POSTPONEMENTS } from '@/lib/match'
 import toast from 'react-hot-toast'
 import type { Team, League } from '@/lib/types'
+import { removePlayersSafe } from '@/lib/players'
 
 export default function AdminTeams() {
   const supabase = createClient()
@@ -86,8 +87,10 @@ export default function AdminTeams() {
     const { error: e2 } = await supabase.from('teams').update({ active: false }).eq('team_id', t.team_id)
     if (e2) toast.error('Η παλιά δεν έγινε ανενεργή: ' + e2.message)
 
-    // 4) Σβήσιμο παικτών της παλιάς ομάδας
-    await supabase.from('players').delete().eq('team_id', t.team_id)
+    // 4) Παίκτες παλιάς ομάδας: όσοι έχουν γκολ/φάσεις γίνονται ανενεργοί
+    //    (για να ΜΗ χαθούν γκολ/στατιστικά)· οι υπόλοιποι διαγράφονται.
+    const { data: oldPl } = await supabase.from('players').select('player_id').eq('team_id', t.team_id)
+    await removePlayersSafe(supabase, (oldPl ?? []).map((p: any) => p.player_id))
 
     toast.success(`Έτοιμο: «${nm}» αντικατέστησε «${t.name}»`)
     fetchRows()
