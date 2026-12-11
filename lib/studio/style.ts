@@ -29,6 +29,7 @@ export const AVOID = 'no real-world club crests, no sponsor brands, no readable 
 export interface CharLike {
   display_name: string
   likeness_consent: boolean
+  reference_photos?: unknown[] | null
   appearance: Record<string, string | undefined>
   number?: number | null
 }
@@ -57,7 +58,8 @@ export function kitText(team?: KitLike | null, number?: number | null) {
 
 /** Περιγραφή χαρακτήρα. Χωρίς συναίνεση → σκόπιμα ΠΡΩΤΟΤΥΠΟ πρόσωπο. */
 export function charText(c: CharLike) {
-  if (!c.likeness_consent) {
+  // Χωρίς συναίνεση Ή χωρίς φωτογραφίες → πρωτότυπος χαρακτήρας (δεν παρουσιάζουμε επινοημένα χαρακτηριστικά ως πραγματικά)
+  if (!c.likeness_consent || (Array.isArray(c.reference_photos) && !c.reference_photos.length)) {
     return `an original fictional player (not based on any real person) named ${c.display_name}`
   }
   const a = c.appearance ?? {}
@@ -70,7 +72,7 @@ export function charText(c: CharLike) {
 export function sheetPrompt(c: CharLike, team?: KitLike | null) {
   return [
     `Anime character reference sheet of ${charText(c)}.`,
-    c.likeness_consent ? 'Faithfully keep the facial structure, haircut, hairline, beard, skin tone, body type and any visible tattoos of the person in the reference photos, translated into anime style.' : '',
+    c.likeness_consent && (c.reference_photos?.length ?? 0) > 0 ? 'Faithfully keep the facial structure, haircut, hairline, beard, skin tone, body type and any visible tattoos of the person in the reference photos, translated into anime style.' : '',
     'Three views on a neutral dark grey background: front head-and-shoulders close-up, three-quarter view, full body standing.',
     `Wearing ${kitText(team, c.number)}.`,
     `Style: ${STYLE}.`,

@@ -33,9 +33,8 @@ def fetch(url, dst: Path):
     if dst.exists() and dst.stat().st_size > 0:
         return dst
     if url.startswith('http'):
-        req = urllib.request.Request(url, headers={'User-Agent': 'salonicup-studio'})
-        with urllib.request.urlopen(req, timeout=120) as r, open(dst, 'wb') as f:
-            f.write(r.read())
+        # curl: το CDN του OpenArt απορρίπτει το urllib (403)
+        subprocess.run(['curl', '-sfL', '-m', '180', '-o', str(dst), url], check=True)
     else:
         dst.write_bytes(Path(url).read_bytes())
     return dst
