@@ -52,17 +52,23 @@ export async function PATCH(req: Request) {
     } else if (b.action === 'reject_sheet') {
       Object.assign(patch, { status: 'draft', sheet_url: null, sheet_openart_id: null })
     } else {
-      if (typeof b.likeness_consent === 'boolean') patch.likeness_consent = b.likeness_consent
-      if (typeof b.consent_note === 'string') patch.consent_note = b.consent_note
-      if (b.appearance && typeof b.appearance === 'object') patch.appearance = b.appearance
-      if (Array.isArray(b.reference_photos)) patch.reference_photos = b.reference_photos.slice(0, 6)
-      if (typeof b.role === 'string') patch.role = b.role
-      if (typeof b.personality === 'string') patch.personality = b.personality
+      // Μόνο ΠΡΑΓΜΑΤΙΚΕΣ αλλαγές (το «Αποθήκευση» στέλνει και αμετάβλητα πεδία)
+      const same = (a: any, b: any) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+      if (typeof b.likeness_consent === 'boolean' && b.likeness_consent !== c.likeness_consent) patch.likeness_consent = b.likeness_consent
+      if (typeof b.consent_note === 'string' && b.consent_note !== c.consent_note) patch.consent_note = b.consent_note
+      if (b.appearance && typeof b.appearance === 'object') {
+        const clean = Object.fromEntries(Object.entries(b.appearance).filter(([, v]) => typeof v === 'string' && v.trim()))
+        if (!same(clean, Object.fromEntries(Object.entries(c.appearance ?? {}).filter(([, v]) => typeof v === 'string' && (v as string).trim())))) patch.appearance = clean
+      }
+      if (Array.isArray(b.reference_photos) && !same(b.reference_photos.slice(0, 6), c.reference_photos)) patch.reference_photos = b.reference_photos.slice(0, 6)
+      if (typeof b.role === 'string' && b.role !== c.role) patch.role = b.role
+      if (typeof b.personality === 'string' && b.personality !== (c.personality ?? '')) patch.personality = b.personality
+      if (!Object.keys(patch).length) return NextResponse.json({ ok: true, unchanged: true })
       const visual = ['likeness_consent', 'appearance', 'reference_photos'].some(k => k in patch)
       if (visual) Object.assign(patch, { version: c.version + 1, status: 'draft', sheet_url: null, sheet_openart_id: null })
     }
     const next = { ...c, ...patch }
-    if (!b.action) patch.sheet_prompt = sheetPrompt(next, c.team)
+    if (!b.action && patch.version) patch.sheet_prompt = sheetPrompt(next, c.team)
     await db.from('studio_characters').update(patch).eq('character_id', c.character_id)
     await db.from('studio_character_history').insert({
       character_id: c.character_id, version: next.version, created_by: userId,
