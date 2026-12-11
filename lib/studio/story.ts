@@ -65,7 +65,7 @@ const SYSTEM = `Είσαι ο Head Writer και Σκηνοθέτης της «S
 - Τίτλος, logline, cliffhanger: στα ΑΓΓΛΙΚΑ (εμφανίζονται στο βίντεο). fiction_notes: στα ΕΛΛΗΝΙΚΑ (για τον παραγωγό).
 - Συνέχεια: σεβάσου τα προηγούμενα επεισόδια και τα cliffhangers τους.
 
-Απάντησε ΜΟΝΟ με έγκυρο JSON:
+Υπόβαλε το επεισόδιο ΜΟΝΟ μέσω του εργαλείου submit_episode, με αυτή τη δομή:
 {"title": "...", "logline": "...", "cliffhanger": "...", "fiction_notes": ["..."],
  "shots": [{"beat": "cold_open|setup|rising|climax|cliffhanger", "description": "...", "camera": "...", "cast": ["character_id"], "dialogue": [{"character_id": "...", "speaker": "Latin name", "line_ja": "日本語のセリフ", "line_en": "English subtitle"}], "subtitle": "...", "duration_s": 5, "fact_index": null}]}`
 
@@ -96,10 +96,40 @@ export function buildPrompt(opts: {
   ].join('\n')
 }
 
-function parseJson(text: string): any {
-  const start = text.indexOf('{'); const end = text.lastIndexOf('}')
-  if (start < 0 || end < 0) throw new Error('Το μοντέλο δεν επέστρεψε JSON')
-  return JSON.parse(text.slice(start, end + 1))
+/** Δομημένη έξοδος μέσω tool use — εγγυάται έγκυρο JSON (όχι ελεύθερο κείμενο). */
+const TOOL = {
+  name: 'submit_episode',
+  description: 'Υποβολή του πλήρους σεναρίου επεισοδίου.',
+  input_schema: {
+    type: 'object' as const,
+    required: ['title', 'logline', 'cliffhanger', 'fiction_notes', 'shots'],
+    properties: {
+      title: { type: 'string' }, logline: { type: 'string' }, cliffhanger: { type: 'string' },
+      fiction_notes: { type: 'array', items: { type: 'string' } },
+      shots: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['beat', 'description', 'camera', 'cast', 'dialogue', 'duration_s', 'fact_index'],
+          properties: {
+            beat: { type: 'string', enum: ['cold_open', 'setup', 'rising', 'climax', 'cliffhanger'] },
+            description: { type: 'string' }, camera: { type: 'string' },
+            cast: { type: 'array', items: { type: 'string' } },
+            dialogue: {
+              type: 'array',
+              items: {
+                type: 'object', required: ['speaker', 'line_ja', 'line_en'],
+                properties: { character_id: { type: 'string' }, speaker: { type: 'string' }, line_ja: { type: 'string' }, line_en: { type: 'string' } },
+              },
+            },
+            subtitle: { type: 'string' },
+            duration_s: { type: 'integer', minimum: 3, maximum: 10 },
+            fact_index: { type: ['integer', 'null'] },
+          },
+        },
+      },
+    },
+  },
 }
 
 /** Έλεγχος ποιότητας σεναρίου (QC agent — κανόνες, όχι LLM). */
@@ -122,19 +152,23 @@ export async function writeEpisode(prompt: string, target: number, facts: Fact[]
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim()
   if (!apiKey) throw new Error('Λείπει το ANTHROPIC_API_KEY')
   const client = new Anthropic({ apiKey })
-  let messages: { role: 'user' | 'assistant'; content: string }[] = [{ role: 'user', content: prompt }]
+  let messages: { role: 'user' | 'assistant'; content: any }[] = [{ role: 'user', content: prompt }]
   let last: { script: EpisodeScript; issues: string[] } | null = null
   // Μέχρι 2 γύροι: αν ο QC βρει προβλήματα, το μοντέλο διορθώνει.
   for (let round = 0; round < 2; round++) {
-    const msg = await client.messages.create({ model: MODEL, max_tokens: 8000, system: SYSTEM, messages })
-    const text = msg.content.filter(b => b.type === 'text').map(b => (b as any).text).join('')
-    const script = parseJson(text) as EpisodeScript
+    const msg = await client.messages.create({
+      model: MODEL, max_tokens: 16000, system: SYSTEM, messages: messages as any,
+      tools: [TOOL], tool_choice: { type: 'tool', name: TOOL.name },
+    })
+    const use = msg.content.find(b => b.type === 'tool_use') as any
+    if (!use?.input) throw new Error(msg.stop_reason === 'max_tokens' ? 'Το σενάριο βγήκε πολύ μεγάλο — δοκίμασε μικρότερη διάρκεια' : 'Το μοντέλο δεν επέστρεψε σενάριο')
+    const script = use.input as EpisodeScript
     script.shots = (script.shots ?? []).map(x => ({ ...x, cast: (x.cast ?? []).slice(0, 2), duration_s: Math.round(x.duration_s || 5) }))
     const issues = validateScript(script, facts, cast, target)
     last = { script, issues }
     if (!issues.length) break
-    messages = [...messages, { role: 'assistant', content: text },
-      { role: 'user', content: `Ο έλεγχος ποιότητας βρήκε:\n- ${issues.join('\n- ')}\nΔιόρθωσέ τα και ξαναστείλε ΟΛΟ το JSON.` }]
+    messages = [...messages, { role: 'assistant', content: [use] as any },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: `Ο έλεγχος ποιότητας βρήκε:\n- ${issues.join('\n- ')}\nΔιόρθωσέ τα και ξαναυπόβαλε ΟΛΟ το επεισόδιο με submit_episode.` }] as any }]
   }
   return last!
 }
