@@ -23,6 +23,7 @@ const NAV = [
   { href: '/admin/venues',   label: 'Γήπεδα',        icon: '📍' },
   { href: '/admin/slots',    label: 'Ελεύθερα',      icon: '🟢' },
   { href: '/admin/post',     label: 'Post',          icon: '📸' },
+  { href: '/admin/studio',   label: 'Anime',         icon: '🎞️' },
   { href: '/admin/toteam',   label: 'Ομάδα αγων.',   icon: '🏅' },
   { href: '/admin/staff',    label: 'Προσωπικό',     icon: '🎬' },
   { href: '/admin/finance',  label: 'Οικονομικά',    icon: '💰' },
