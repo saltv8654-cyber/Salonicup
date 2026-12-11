@@ -26,8 +26,9 @@ export interface ScriptShot {
   description: string        // ΑΓΓΛΙΚΑ — πάει στα prompts εικόνας/βίντεο
   camera: string             // ΑΓΓΛΙΚΑ
   cast: string[]             // character_id
-  dialogue: { character_id?: string; speaker: string; line: string }[]  // ΕΛΛΗΝΙΚΑ, μυθοπλασία
-  subtitle?: string          // ΕΛΛΗΝΙΚΑ — αφήγηση/υπέρτιτλος (π.χ. πραγματικό σκορ)
+  // Μυθοπλασία. Ομιλία στα ΙΑΠΩΝΙΚΑ (φωνή/lip-sync), υπότιτλος στα ΑΓΓΛΙΚΑ.
+  dialogue: { character_id?: string; speaker: string; line_ja: string; line_en: string }[]
+  subtitle?: string          // ΑΓΓΛΙΚΑ — αφήγηση/υπέρτιτλος (π.χ. πραγματικό σκορ)
   duration_s: number
   fact_index: number | null  // δείκτης στο facts[] αν το πλάνο απεικονίζει πραγματικό γεγονός
 }
@@ -57,12 +58,16 @@ const SYSTEM = `Είσαι ο Head Writer και Σκηνοθέτης της «S
 - Κάθε πλάνο = ΜΙΑ καθαρή οπτική ιδέα: close-up προσώπου, βλέμματα, τούνελ, κερκίδα με καπνογόνα, σουτ, πανηγυρισμός, απογοήτευση, πάγκος, βροχή κλπ.
 - Μέχρι 2 χαρακτήρες ανά πλάνο (η συνέπεια προσώπων χαλάει με πολλούς).
 - description & camera στα ΑΓΓΛΙΚΑ, κινηματογραφικά και συγκεκριμένα (δεν αναφέρεις ονόματα — μόνο ρόλο/φανέλα, π.χ. "the striker in the white kit").
-- dialogue & subtitle στα ΕΛΛΗΝΙΚΑ, κοφτά (≤ 12 λέξεις ανά ατάκα), με χαρακτήρα και χιούμορ όπου ταιριάζει.
+- ΓΛΩΣΣΑ: οι χαρακτήρες ΜΙΛΑΝΕ ΙΑΠΩΝΙΚΑ (line_ja — φυσικά, σε ύφος sports anime, ονόματα σε katakana) με ΑΓΓΛΙΚΟΥΣ υπότιτλους (line_en — πιστή, κοφτή απόδοση, ≤ 10 λέξεις).
+- speaker: το όνομα του παίκτη με ΛΑΤΙΝΙΚΟΥΣ χαρακτήρες (π.χ. «Nousis»), όπως θα φαίνεται στον υπότιτλο.
+- Μέχρι 1 ατάκα ανά πλάνο 5″ (ο χρόνος ομιλίας στα ιαπωνικά είναι περιορισμένος). Πολλά πλάνα χωρίς λόγια είναι ΟΚ — το anime ζει από βλέμματα και σιωπές.
+- subtitle (υπέρτιτλος/αφήγηση, π.χ. πραγματικό σκορ ή «SKG TROPHY · 1st vs 2nd»): στα ΑΓΓΛΙΚΑ, σύντομο.
+- Τίτλος, logline, cliffhanger: στα ΑΓΓΛΙΚΑ (εμφανίζονται στο βίντεο). fiction_notes: στα ΕΛΛΗΝΙΚΑ (για τον παραγωγό).
 - Συνέχεια: σεβάσου τα προηγούμενα επεισόδια και τα cliffhangers τους.
 
 Απάντησε ΜΟΝΟ με έγκυρο JSON:
 {"title": "...", "logline": "...", "cliffhanger": "...", "fiction_notes": ["..."],
- "shots": [{"beat": "cold_open|setup|rising|climax|cliffhanger", "description": "...", "camera": "...", "cast": ["character_id"], "dialogue": [{"character_id": "...", "speaker": "Όνομα", "line": "..."}], "subtitle": "...", "duration_s": 5, "fact_index": null}]}`
+ "shots": [{"beat": "cold_open|setup|rising|climax|cliffhanger", "description": "...", "camera": "...", "cast": ["character_id"], "dialogue": [{"character_id": "...", "speaker": "Latin name", "line_ja": "日本語のセリフ", "line_en": "English subtitle"}], "subtitle": "...", "duration_s": 5, "fact_index": null}]}`
 
 export function buildPrompt(opts: {
   storyline: Storyline

@@ -50,6 +50,10 @@ export interface LeagueData {
 
 const PLAYED = new Set(['Played', 'Forfeit'])
 
+/** Πρωταθλήματα που ΔΕΝ μπαίνουν στη σειρά (ούτε στο ιστορικό αντιπαλοτήτων). */
+export const EXCLUDED_LEAGUES = [/summer/i]
+export const isExcludedLeague = (name: string) => EXCLUDED_LEAGUES.some(r => r.test(name))
+
 /** Φέρνει σε σελίδες ώστε να μη χτυπάμε το όριο 1000 γραμμών του PostgREST. */
 async function all<T>(q: () => any, page = 1000): Promise<T[]> {
   const out: T[] = []
@@ -71,7 +75,17 @@ export async function loadData(db: SupabaseClient): Promise<LeagueData> {
     all<Standing>(() => db.from('standings').select('team_id, league_id, team_name, played, wins, draws, losses, goals_for, goals_against, points, position')),
     all<PStat>(() => db.from('player_stats').select('player_id, team_id, league_id, full_name, number, photo_url, team_name, appearances, goals, assists, mvp_awards')),
   ])
-  return { leagues, teams, matches, events, standings, players }
+  const ok = new Set(leagues.filter(l => !isExcludedLeague(l.name)).map(l => l.league_id))
+  const ms = matches.filter(m => ok.has(m.league_id))
+  const mids = new Set(ms.map(m => m.match_id))
+  return {
+    leagues: leagues.filter(l => ok.has(l.league_id)),
+    teams: teams.filter(t => ok.has(t.league_id)),
+    matches: ms,
+    events: events.filter(e => mids.has(e.match_id)),
+    standings: standings.filter(s => ok.has(s.league_id)),
+    players: players.filter(p => ok.has(p.league_id)),
+  }
 }
 
 /* ── βοηθητικά ── */

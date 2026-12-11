@@ -78,7 +78,10 @@ export function sheetPrompt(c: CharLike, team?: KitLike | null) {
   ].filter(Boolean).join(' ')
 }
 
-export interface ShotLike { description: string; camera?: string | null; beat?: string | null }
+export interface ShotLike {
+  description: string; camera?: string | null; beat?: string | null
+  dialogue?: { speaker?: string; line_ja?: string; line?: string }[] | null
+}
 
 /** Keyframe (πρώτο καρέ) πλάνου — image2image με τα character sheets ως αναφορές. */
 export function keyframePrompt(shot: ShotLike, chars: { c: CharLike; team?: KitLike | null }[]) {
@@ -93,13 +96,21 @@ export function keyframePrompt(shot: ShotLike, chars: { c: CharLike; team?: KitL
   ].filter(Boolean).join(' ')
 }
 
-/** Κίνηση clip από το keyframe. Οι διάλογοι μπαίνουν ως υπότιτλοι/voice-over στο μοντάζ, όχι από το model. */
+/**
+ * Κίνηση clip από το keyframe. Αν υπάρχει ατάκα, το model τη λέει στα ΙΑΠΩΝΙΚΑ με lip-sync
+ * (generateSound). Οι αγγλικοί υπότιτλοι μπαίνουν στο μοντάζ.
+ */
 export function clipPrompt(shot: ShotLike) {
+  const lines = (shot.dialogue ?? []).filter(l => l.line_ja)
+  const speech = lines.length
+    ? `The speaking character says in Japanese, with clear anime voice acting and accurate lip-sync: ${lines.map(l => `「${l.line_ja}」`).join(' ')}. Only this line is spoken, in Japanese.`
+    : 'Ambient stadium sound only (crowd, wind, distant chants), no speech.'
   return [
     `${shot.description}.`,
     shot.camera ? `Camera: ${shot.camera}.` : 'Camera: slow cinematic push-in.',
     'Natural body movement and facial expression, smooth consistent motion.',
     'Keep every face, hairstyle, shirt colour and number identical to the start frame for the whole clip; no morphing, no new people appearing.',
-    'Keep the cel-shaded anime look and lighting of the start frame. Ambient stadium sound only, no speech.',
+    'Keep the cel-shaded anime look and lighting of the start frame.',
+    speech,
   ].join(' ')
 }

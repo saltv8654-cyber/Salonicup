@@ -109,7 +109,7 @@ export default function EpisodePage({ params }: { params: { id: string } }) {
           <Card>
             <p className="text-[11px] font-black text-card tracking-[0.1em] mb-2">✎ ΜΥΘΟΠΛΑΣΙΑ / ΔΡΑΜΑΤΟΠΟΙΗΣΗ</p>
             {(script.fiction_notes ?? []).map((f: string, i: number) => <p key={i} className="text-[12px] text-silver mb-1">• {f}</p>)}
-            <p className="text-[11px] text-dim mt-2">Όλοι οι διάλογοι είναι φανταστικοί. Στο τελικό βίντεο μπαίνει σήμανση «Βασισμένο σε πραγματικά αποτελέσματα — οι διάλογοι είναι μυθοπλασία».</p>
+            <p className="text-[11px] text-dim mt-2">Όλοι οι διάλογοι είναι φανταστικοί (ιαπωνικά με αγγλικούς υποτίτλους). Στο τελικό βίντεο μπαίνει σήμανση «Based on real SALONICUP results · dialogue is fictional».</p>
           </Card>
         </div>
       )}
@@ -143,7 +143,12 @@ function Scene({ s, name, onAct, busy, editable }: { s: any; name: (id: string) 
           <Badge s={s.status} map={SC_STATUS} />
         </div>
         {s.subtitle && <p className="text-chalk text-[13px] font-bold mt-1.5">«{s.subtitle}»</p>}
-        {s.dialogue?.map((l: any, i: number) => <p key={i} className="text-silver text-[12px]"><b className="text-lit">{l.speaker}:</b> {l.line}</p>)}
+        {s.dialogue?.map((l: any, i: number) => (
+          <div key={i} className="mt-0.5">
+            <p className="text-silver text-[12px]"><b className="text-lit">{l.speaker}:</b> {l.line_en ?? l.line}</p>
+            {l.line_ja && <p className="text-dim text-[11px] pl-2">🇯🇵 {l.line_ja}</p>}
+          </div>
+        ))}
         {s.character_ids.length > 0 && <p className="text-[10px] text-dim mt-1">{s.character_ids.map(name).join(' · ')}</p>}
       </button>
 
@@ -175,7 +180,7 @@ function Scene({ s, name, onAct, busy, editable }: { s: any; name: (id: string) 
           {editable ? (<>
             <label className="text-[9px] font-extrabold text-dim tracking-[0.12em]">ΣΚΗΝΟΘΕΤΙΚΗ ΠΕΡΙΓΡΑΦΗ (EN)</label>
             <textarea value={desc} onChange={e => setDesc(e.target.value)} rows={3} className="w-full bg-chalk/[0.04] rounded-lg p-2.5 text-chalk text-[12px] outline-none border border-chalk/[0.07]" />
-            <label className="text-[9px] font-extrabold text-dim tracking-[0.12em]">ΥΠΟΤΙΤΛΟΣ</label>
+            <label className="text-[9px] font-extrabold text-dim tracking-[0.12em]">ΥΠΕΡΤΙΤΛΟΣ (EN)</label>
             <input value={sub} onChange={e => setSub(e.target.value)} className="w-full bg-chalk/[0.04] rounded-lg px-2.5 py-2 text-chalk text-[12px] outline-none border border-chalk/[0.07]" />
             <Btn kind="ghost" disabled={!!busy} onClick={() => onAct({ action: 'edit', description: desc, subtitle: sub }, 'e' + s.scene_id)}>Αποθήκευση πλάνου</Btn>
           </>) : (<>

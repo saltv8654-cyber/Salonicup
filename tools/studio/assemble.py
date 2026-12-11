@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 W, H, FPS = 1080, 1920, 30
 ORANGE, LIT, PITCH = (224, 91, 31), (255, 122, 47), (11, 11, 14)
-DISCLAIMER = 'Βασισμένο σε πραγματικά αποτελέσματα του SALONICUP · οι διάλογοι είναι μυθοπλασία'
+DISCLAIMER = 'Based on real SALONICUP results · dialogue is fictional'
 
 
 def run(cmd):
@@ -128,7 +128,7 @@ def esc(t):
 
 
 def subtitles(path: Path, timeline):
-    """Κινηματογραφικοί υπότιτλοι: διάλογος κάτω, αφήγηση/γεγονός πάνω."""
+    """Κινηματογραφικοί ΑΓΓΛΙΚΟΙ υπότιτλοι (η ομιλία είναι στα ιαπωνικά): διάλογος κάτω, αφήγηση/γεγονός πάνω."""
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -147,14 +147,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for t0, dur, sc in timeline:
         if sc.get('subtitle'):
             ev.append(f"Dialogue: 0,{ass_time(t0 + 0.2)},{ass_time(t0 + dur - 0.15)},Caption,,0,0,0,,{{\\fad(150,150)}}{esc(sc['subtitle'])}")
-        lines = [l for l in (sc.get('dialogue') or []) if l.get('line')]
+        lines = [l for l in (sc.get('dialogue') or []) if l.get('line_en') or l.get('line')]
         if lines:
             slot = (dur - 0.3) / len(lines)
             for i, l in enumerate(lines):
                 a, b = t0 + 0.15 + i * slot, t0 + 0.15 + (i + 1) * slot - 0.08
                 spk = esc(caps(l.get('speaker', '')))
                 tag = f"{{\\fs38\\c&H2F7AFF&\\fsp2}}{spk}\\N{{\\r}}" if spk else ''
-                ev.append(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Line,,0,0,0,,{{\\fad(120,80)}}{tag}{esc(l['line'])}")
+                ev.append(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Line,,0,0,0,,{{\\fad(120,80)}}{tag}{esc(l.get('line_en') or l['line'])}")
     path.write_text(head + '\n'.join(ev) + '\n', encoding='utf-8')
     return path
 
@@ -205,7 +205,7 @@ def main():
     if scenes[0].get('keyframe_url'):
         fetch(scenes[0]['keyframe_url'], intro_bg)
     intro = still_clip(card(work / 'intro.jpg', fonts, f'EPISODE {n}', ep['title'], foot=DISCLAIMER, bg=intro_bg if intro_bg.exists() else None), work / 'intro.mp4', 2.6)
-    outro = still_clip(card(work / 'outro.jpg', fonts, 'ΣΥΝΕΧΙΖΕΤΑΙ…', f'EPISODE {n + 1}' if not a.next_title else a.next_title, sub=cliff), work / 'outro.mp4', 3.2, zoom=False)
+    outro = still_clip(card(work / 'outro.jpg', fonts, 'TO BE CONTINUED…', f'EPISODE {n + 1}' if not a.next_title else a.next_title, sub=cliff), work / 'outro.mp4', 3.2, zoom=False)
 
     parts, timeline, t = [intro], [], 2.6
     for s in scenes:

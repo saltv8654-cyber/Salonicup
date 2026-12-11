@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { api, Btn, Card, StudioTabs, THEMES } from '../shared'
+import { isExcludedLeague } from '@/lib/studio/analyst'
 
 export default function NewEpisode() {
   const router = useRouter()
@@ -18,7 +19,7 @@ export default function NewEpisode() {
 
   useEffect(() => {
     createClient().from('leagues').select('league_id, name, season').eq('active', true).order('sort_order')
-      .then(({ data }) => setLeagues(data ?? []))
+      .then(({ data }) => setLeagues((data ?? []).filter(l => !isExcludedLeague(l.name))))
   }, [])
 
   useEffect(() => {
