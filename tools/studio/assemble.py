@@ -91,6 +91,78 @@ def card(path: Path, fonts: Path, top: str, big: str, sub: str = '', foot: str =
     return path
 
 
+def _logo(fonts, path, size):
+    if not path or not Path(path).exists():
+        return None
+    im = Image.open(path).convert('RGBA')
+    im.thumbnail((size, size))
+    return im
+
+
+def stat_card(path: Path, fonts: Path, ov: dict):
+    """Κάρτα βαθμολογίας ομάδας (broadcast-style): λογότυπο + ΠΡΑΓΜΑΤΙΚΑ νούμερα από τη βάση."""
+    img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, H], fill=(8, 8, 11, 150))
+    cy = int(H * 0.40)
+    d.rounded_rectangle([90, cy - 330, W - 90, cy + 430], radius=36, fill=(14, 14, 18, 230), outline=ORANGE, width=4)
+    lg = _logo(fonts, ov.get('logo'), 300)
+    if lg:
+        img.alpha_composite(lg, (W // 2 - lg.width // 2, cy - 290))
+    if ov.get('position'):
+        d.text((W / 2, cy + 60), caps(ov['position']), font=font(fonts, 46), fill=LIT, anchor='mm')
+    d.text((W / 2, cy + 140), caps(ov.get('team', '')), font=font(fonts, 78), fill=(237, 237, 240), anchor='mm')
+    stats = ov.get('stats') or []
+    if stats:
+        cw = (W - 260) // len(stats)
+        for i, (k, v) in enumerate(stats):
+            x = 130 + cw * i + cw // 2
+            d.text((x, cy + 270), str(v), font=font(fonts, 72), fill=(255, 255, 255), anchor='mm')
+            d.text((x, cy + 340), caps(k), font=font(fonts, 28, bold=False), fill=(160, 160, 168), anchor='mm')
+    img.save(path)
+    return path
+
+
+def player_card(path: Path, fonts: Path, ov: dict):
+    """Κάρτα παρουσίασης παίκτη (anime intro): πορτρέτο από το εγκεκριμένο sheet, όνομα, νούμερο, λογότυπο, πραγματικό στατιστικό."""
+    img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    y0 = H - 700
+    for y in range(y0 - 120, H):  # σκίαση κάτω μέρους
+        a = int(min(220, max(0, (y - (y0 - 120)) / 300 * 220)))
+        d.line([(0, y), (W, y)], fill=(0, 0, 0, a))
+    d.polygon([(0, y0 + 40), (W * 0.72, y0 + 40), (W * 0.66, y0 + 112), (0, y0 + 112)], fill=ORANGE + (255,))
+    if ov.get('portrait') and Path(ov['portrait']).exists():
+        pt = Image.open(ov['portrait']).convert('RGB')
+        w, h = pt.size  # sheet 16:9 — μπροστινή όψη στο αριστερό ~1/3
+        face = pt.crop((int(w * 0.02), int(h * 0.02), int(w * 0.31), int(h * 0.02) + int(w * 0.29)))
+        face = face.resize((300, 300))
+        m = Image.new('L', (300, 300), 0); ImageDraw.Draw(m).ellipse([0, 0, 299, 299], fill=255)
+        ring = Image.new('RGBA', (316, 316), (0, 0, 0, 0)); ImageDraw.Draw(ring).ellipse([0, 0, 315, 315], fill=ORANGE + (255,))
+        img.alpha_composite(ring, (W - 380, y0 - 210))
+        img.paste(face, (W - 372, y0 - 202), m)
+    d.text((70, y0 + 76), caps(ov.get('team', '')), font=font(fonts, 40), fill=(255, 255, 255), anchor='lm')
+    num = f"#{ov['number']}" if ov.get('number') else ''
+    d.text((70, y0 + 200), caps(ov.get('name', '')), font=font(fonts, 92), fill=(255, 255, 255), anchor='lm', stroke_width=3, stroke_fill=(0, 0, 0))
+    if num:
+        d.text((70, y0 + 300), num, font=font(fonts, 64), fill=LIT, anchor='lm')
+    if ov.get('stat'):
+        d.text((70 + (190 if num else 0), y0 + 300), caps(ov['stat']), font=font(fonts, 44), fill=(220, 220, 228), anchor='lm')
+    lg = _logo(fonts, ov.get('logo'), 130)
+    if lg:
+        img.alpha_composite(lg, (W - 70 - lg.width, y0 + 140))
+    img.save(path)
+    return path
+
+
+def apply_overlay(src: Path, ov_png: Path, out: Path, dur: float, start=0.15, length=None):
+    length = length or dur - 0.3
+    fl = f"[1:v]format=rgba,fade=t=in:st={start}:d=0.25:alpha=1,fade=t=out:st={start+length-0.25}:d=0.25:alpha=1[o];[0:v][o]overlay=0:0:enable='between(t,{start},{start+length})'[v]"
+    run(['ffmpeg', '-y', '-i', str(src), '-loop', '1', '-t', f'{dur}', '-i', str(ov_png), '-filter_complex', fl, '-map', '[v]', '-map', '0:a',
+         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-c:a', 'copy', str(out)])
+    return out
+
+
 def still_clip(img: Path, out: Path, dur: float, zoom=True):
     vf = (f"scale={W*2}:{H*2},zoompan=z='min(zoom+0.0006,1.06)':d={int(dur*FPS)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={FPS},"
           if zoom else f'scale={W}:{H},') + f'fade=t=in:st=0:d=0.35,fade=t=out:st={dur-0.4}:d=0.4,format=yuv420p'
@@ -153,7 +225,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 a, b = t0 + 0.15 + i * slot, t0 + 0.15 + (i + 1) * slot - 0.08
                 spk = esc(caps(l.get('speaker', '')))
                 tag = f"{{\\fs38\\c&H2F7AFF&\\fsp2}}{spk}\\N{{\\r}}" if spk else ''
-                ev.append(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Line,,0,0,0,,{{\\fad(120,80)}}{tag}{esc(l.get('line_en') or l['line'])}")
+                # Όταν υπάρχει κάρτα παίκτη στο κάτω μέρος, ο υπότιτλος ανεβαίνει πάνω από αυτήν
+                mv = 980 if (sc.get('overlay') or {}).get('type') == 'player' else 0
+                ev.append(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Line,,0,0,{mv},,{{\\fad(120,80)}}{tag}{esc(l.get('line_en') or l['line'])}")
     path.write_text(head + '\n'.join(ev) + '\n', encoding='utf-8')
     return path
 
@@ -210,7 +284,14 @@ def main():
     for s in scenes:
         src = fetch(s['clip_url'], work / f"src_{s['idx']:02d}.mp4")
         dur = float(s.get('duration_s') or 5)
-        parts.append(norm_clip(src, work / f"n_{s['idx']:02d}.mp4", dur))
+        clip = norm_clip(src, work / f"n_{s['idx']:02d}.mp4", dur)
+        ov = s.get('overlay')
+        if ov:
+            png = work / f"ov_{s['idx']:02d}.png"
+            (stat_card if ov.get('type') == 'stat' else player_card)(png, fonts, ov)
+            clip = apply_overlay(clip, png, work / f"o_{s['idx']:02d}.mp4", dur,
+                              length=None if ov.get('type') == 'stat' else min(dur - 0.3, 3.2))
+        parts.append(clip)
         timeline.append((t, dur, s)); t += dur
     parts.append(outro); total = t + 3.2
 
