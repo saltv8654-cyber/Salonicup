@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>SALONICUP ARCADE</title>
+<meta name="claude:search" content="Ποδόσφαιρο 5x5 με τηλεοπτική κάμερα τύπου ISS Pro Evolution και τις πραγματικές ομάδες των πρωταθλημάτων SALONICUP. Joystick και μεγάλα στρογγυλά κουμπιά που αλλάζουν σε επίθεση και άμυνα, αρχική πεντάδα, αλλαγές παικτών και καριέρα με δικό σου παίκτη. Νυχτερινό στάδιο με κερκίδα που τραγουδάει.">
+<meta name="theme-color" content="#0B0B0E">
+<base href="/arcade/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Roboto+Condensed:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="icon" href="logos/salonicup.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="game" aria-label="Γήπεδο SALONICUP ARCADE"></canvas>
+  <div class="crt" aria-hidden="true"></div>
+
+  <div id="hud" hidden></div>
+  <div id="touch" class="att" hidden>
+    <div id="stickZone"><div id="stick"><div id="knob"></div></div></div>
+    <button id="bSprint" class="tb sprint"><span>ΣΠΡΙΝΤ</span></button>
+    <div id="btns">
+      <button id="bSw" class="tb sw" hidden><span>ΑΛΛΑΓΗ</span></button>
+      <button id="bTrick" class="tb trick"><span>ΚΟΛΠΟ</span></button>
+      <button id="b2" class="tb s2"><span>ΚΑΘΕΤΗ</span></button>
+      <button id="b3" class="tb s3"><span>ΜΑΚΡΙΑ</span></button>
+      <button id="b1" class="tb s1"><span>ΠΑΣΑ</span></button>
+      <button id="b4" class="tb s4"><span>ΣΟΥΤ</span></button>
+    </div>
+  </div>
+  <button id="pauseBtn" hidden aria-label="Παύση">II</button>
+
+  <div id="screen" hidden></div>
+
+  <div id="loading">
+    <img src="logos/salonicup.png" alt="">
+    <p>ΦΟΡΤΩΣΗ ΟΜΑΔΩΝ…</p>
+    <div class="lb"><i id="loadbar"></i></div>
+  </div>
+</div>
+<script src="js/data.js"></script>
+<script src="js/util.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/render3d.js"></script>
+  <script src="js/render-gl.js"></script>
+<script src="js/input.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/match.js"></script>
+<script src="js/competition.js"></script>
+<script src="js/career.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

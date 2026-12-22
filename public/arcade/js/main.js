@@ -1,0 +1,92 @@
+// SALONICUP ARCADE — εκκίνηση, βρόχος παιχνιδιού, ροή αγώνα
+(function (SC) {
+  const cv = document.getElementById('game');
+  const ctx = cv.getContext('2d');
+  let vw = 384, vh = 216;
+
+  function resize() {
+    const W = innerWidth, H = innerHeight;
+    const target = W < H ? 290 : 270;
+    const s = Math.max(1, Math.min(W, H) / target);
+    vw = Math.round(W / s); vh = Math.round(H / s);
+    // ο καμβάς αποδίδεται στην ανάλυση της συσκευής (καθαρές γραμμές), οι μονάδες μένουν λογικές
+    const dpr = window.devicePixelRatio || 1;
+    SC.Q = Math.max(1, Math.min(3, (W * dpr) / vw, 1400 / vw));
+    cv.width = Math.round(vw * SC.Q); cv.height = Math.round(vh * SC.Q);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  // ---- ροή αγώνα ----
+  let ctxMatch = null;
+  SC.startDemo = () => {
+    if (SC.match && !SC.match.demo) return;
+    if (SC.match && SC.match.demo && SC.match.state !== 'fulltime') return;
+    const L = SC.pick(SC.leagues.filter((l) => l.teams.length > 3));
+    const ts = L.teams.slice().sort(() => Math.random() - 0.5);
+    SC.match = new SC.Match({ home: ts[0], away: ts[1], human: null, demo: true, halfLen: 75, onHalf: (m) => m.secondHalf(), onEnd: (m) => setTimeout(() => { if (SC.match === m) { SC.match = null; SC.startDemo(); } }, 2500) });
+  };
+
+  SC.play = (o) => {
+    ctxMatch = o;
+    SC.ui.hide();
+    SC.sfx.init(); SC.sfx.start(); SC.sfx.crowd(true);
+    SC.match = new SC.Match({
+      home: o.home, away: o.away, human: o.human, pro: o.pro, squads: o.squads,
+      onHalf: (m) => setTimeout(() => SC.ui.halftime(m), 1600),
+      onEnd: (m) => setTimeout(() => SC.ui.fulltime(m, ctxMatch), 1800),
+    });
+    SC.input.showTouch(true);
+    SC.input.setMode('att', !!o.pro);
+    SC.hud.show(SC.match);
+    document.getElementById('pauseBtn').hidden = false;
+  };
+  SC.endMatch = () => {
+    SC.hud.hide();
+    SC.sfx.crowd(false);
+    SC.input.showTouch(false);
+    document.getElementById('pauseBtn').hidden = true;
+    SC.match = null;
+    SC.startDemo();
+  };
+  SC.quitMatch = () => { SC.endMatch(); SC.ui.home(); };
+  SC.pauseGame = () => {
+    const m = SC.match;
+    if (!m || m.demo || m.paused || m.state === 'halftime' || m.state === 'fulltime') return;
+    m.paused = true; SC.input.showTouch(false); SC.sfx.crowd(false); SC.ui.pause();
+  };
+  SC.resume = () => { const m = SC.match; if (!m) return; SC.ui.hide(); m.paused = false; SC.input.showTouch(true); SC.sfx.crowd(true); };
+  SC.onPauseKey = () => { const m = SC.match; if (!m || m.demo) return; if (m.paused) SC.resume(); else SC.pauseGame(); };
+  document.getElementById('pauseBtn').addEventListener('click', SC.pauseGame);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) SC.pauseGame(); });
+
+  // ---- βρόχος σταθερού βήματος ----
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    acc += Math.min(0.1, (now - last) / 1000); last = now;
+    const m = SC.match;
+    while (acc >= SC.DT) {
+      acc -= SC.DT;
+      if (m) { if (!m.demo) SC.input.update(); m.update(); }
+    }
+    ctx.setTransform(SC.Q, 0, 0, SC.Q, 0, 0);
+    if (m) m.render(ctx, vw, vh); else { ctx.fillStyle = '#0b0b0e'; ctx.fillRect(0, 0, vw, vh); }
+    requestAnimationFrame(frame);
+  }
+
+  // ---- εκκίνηση ----
+  async function boot() {
+    const bar = document.getElementById('loadbar');
+    const srcs = [...new Set(SC.leagues.flatMap((l) => [l.logo, ...l.teams.map((t) => t.logo)]).filter(Boolean))];
+    let n = 0;
+    const fontP = document.fonts ? document.fonts.load('8px "Press Start 2P"').catch(() => {}) : Promise.resolve();
+    await Promise.all(srcs.map((s) => SC.loadImage(s).then(() => { n++; if (bar) bar.style.width = (n / srcs.length) * 100 + '%'; })));
+    await Promise.race([fontP, new Promise((r) => setTimeout(r, 2500))]);
+    document.getElementById('loading').remove();
+    SC.input.setupTouch();
+    SC.ui.home();
+    if (SC.settings.gfx === '3d' && SC.GL) SC.GL.enable();
+    requestAnimationFrame(frame);
+  }
+  boot();
+})(window.SC);
