@@ -12,12 +12,28 @@
   const ROLE = ['gk', 'def', 'def', 'fwd', 'fwd'];
   const TAUNTS = { kneel: 'ΓΛΙΣΤΡΑΕΙ ΣΤΑ ΓΟΝΑΤΑ!', plane: 'ΑΕΡΟΠΛΑΝΑΚΙ!', cheer: 'ΓΙΑΑΑΑ!', shh: 'ΣΣΣΣ! ΗΣΥΧΙΑ!', ear: 'ΔΕΝ ΣΑΣ ΑΚΟΥΩ!', fist: 'ΕΛΑ ΡΕ!', dance: 'ΧΟΡΟΣ!' };
 
+  const CXK = ['human', 'ctrl', 'prev', 'mode', 'buffer', 'charge', 'charging', 'chargeK', 'chargeT', 'switchCd', 'swLabelT', 'swT', 'swList', 'swIdx', 'lockCtrl'];
   class Match {
     constructor(o) {
       this.o = o;
       this.uid = ++UID;
       this.demo = !!o.demo;
       this.human = o.human ?? null; // 0 = γηπεδούχος, 1 = φιλοξενούμενη, null = CPU vs CPU
+      // online: ο host τρέχει τον αγώνα με δύο ανθρώπους, ο guest μόνο δείχνει ό,τι στέλνει ο host
+      this.online = o.online || null;
+      this.dual = o.online === 'host';
+      this.guest = o.online === 'guest';
+      this.evq = [];
+      if (this.dual) {
+        this.human = 0; this._in = 0;
+        this.cx = [{ input: SC.input }, { input: o.remoteInput, human: 1, ctrl: null, prev: {}, mode: null, buffer: null, charge: 0, charging: null, chargeK: 0, chargeT: 0, switchCd: 0, swLabelT: -9, swT: 0, swList: null, swIdx: 0, lockCtrl: null }];
+        // όσες συναρτήσεις διαβάζουν χειρισμό τρέχουν «στην πλευρά» του παίκτη που αφορούν
+        ['take', 'humanShoot', 'aimDir', 'humanPass', 'doTrick', 'oneTouch', 'standTackle', 'shoulder', 'slide', 'longBall', 'throughBall', 'chip'].forEach((k) => {
+          const f = this[k]; if (!f) return;
+          this[k] = (p, ...a) => (p && p.team ? this.withSide(p.team.side, () => f.call(this, p, ...a)) : f.call(this, p, ...a));
+        });
+      }
+      if (this.guest) this.human = 1;
       this.leagueName = o.home.league && o.home.league.name;
       const kits = SC.pickKits(o.home, o.away);
       this.teams = [this.mkTeam(o.home, kits[0], 0, 1), this.mkTeam(o.away, kits[1], 1, -1)];
@@ -45,7 +61,7 @@
 
     mkTeam(t, kit, side, dir) {
       const T = { t, kit, side, dir, score: 0, r: 70 + ((t.r || 70) - 70) * 0.55, players: [], bench: [], subs: 0, stats: { shots: 0, on: 0, passes: 0, passOk: 0, tackles: 0, saves: 0, poss: 0, tricks: 0, scorers: [] } };
-      if (this.human !== null && side !== this.human) T.r = clamp(T.r + [-9, 0, 8][SC.settings.diff ?? 1], 45, 99);
+      if (!this.o.online && this.human !== null && side !== this.human) T.r = clamp(T.r + [-9, 0, 8][SC.settings.diff ?? 1], 45, 99);
       const o = this.o;
       const sq = (o.squads && o.squads[side]) || SC.squad(t, o.pro && o.pro.side === side ? o.pro : null);
       const lu = sq.slice(0, 5);
@@ -71,11 +87,22 @@
     other(T) { return this.teams[1 - T.side]; }
     goalX(T) { return T.dir > 0 ? PW : 0; }
     ownX(T) { return T.dir > 0 ? 0 : PW; }
-    snd(n, ...a) { if (!this.demo && SC.sfx[n]) return SC.sfx[n](...a); }
+    snd(n, ...a) { if (this.dual) this.evq.push(['s', n, ...a]); if (!this.demo && SC.sfx[n]) return SC.sfx[n](...a); }
     // μηνύματα στην οθόνη: κρατάμε μόνο τα μεγάλα (ομάδες στην έναρξη, ΓΚΟΛ), όχι «απόκρουση», «δοκάρι», κόλπα κ.λπ.
-    say(text, sub, t = 1.6, color = '#ffffff', big = false) { if (big) this.banner = { text, sub, t, max: t, color, big }; }
+    say(text, sub, t = 1.6, color = '#ffffff', big = false) { if (big) { this.banner = { text, sub, t, max: t, color, big }; if (this.dual) this.evq.push(['b', text, sub, t, color]); } }
     float() {}
-    isHumanTeam(T) { return this.human !== null && T.side === this.human; }
+    isHumanTeam(T) { return this.dual || (this.human !== null && T.side === this.human); }
+    // ---- δύο άνθρωποι στον ίδιο αγώνα (online host): εναλλαγή «πλευράς» ----
+    withSide(side, fn) {
+      if (!this.dual || this._in === side) return fn();
+      const prev = this._in;
+      this._saveCx(prev); this._loadCx(side);
+      try { return fn(); } finally { this._saveCx(side); this._loadCx(prev); }
+    }
+    _saveCx(i) { const c = this.cx[i]; CXK.forEach((k) => (c[k] = this[k])); c.input = SC.input; }
+    _loadCx(i) { const c = this.cx[i]; CXK.forEach((k) => (this[k] = c[k])); SC.input = c.input; this._in = i; }
+    ctrlFor(side) { if (!this.dual) return side === this.human ? this.ctrl : null; return side === this._in ? this.ctrl : this.cx[side].ctrl; }
+    isCtrl(p) { return this.dual ? p === this.ctrlFor(p.team.side) : this.human !== null && p === this.ctrl; }
     minute() { return Math.min(30, Math.floor((this.clock / this.halfLen) * 30)) + (this.half - 1) * 30; }
     all() { return this.teams[0].players.concat(this.teams[1].players); }
 
@@ -93,6 +120,7 @@
       Object.assign(this.ball, { x: PW / 2, y: CY, z: 0, vx: 0, vy: 0, vz: 0, owner: null, passTo: null, passFrom: null, shot: null, trail: [], aft: 0, curve: 0 });
       this.koSide = side; this.state = 'kickoff'; this.timer = 1.4;
       const T = this.teams[side];
+      if (this.dual) { [0, 1].forEach((s) => this.withSide(s, () => (this.ctrl = this.teams[s].players[3]))); return; }
       if (this.lockCtrl) this.ctrl = this.lockCtrl;
       else if (this.isHumanTeam(T)) this.ctrl = T.players[3];
       else if (this.human !== null) this.ctrl = this.teams[this.human].players[3];
@@ -100,6 +128,7 @@
 
     // ================= ΕΝΗΜΕΡΩΣΗ =================
     update() {
+      if (this.guest) return this.guestUpdate();
       if (!this.active || this.paused) return;
       if (this.slow > 0) { this.slow -= DT; this.slowAcc += 0.33; if (this.slowAcc < 1) { this.updateFx(DT * 0.33); return; } this.slowAcc -= 1; }
       this.t += DT;
@@ -140,8 +169,13 @@
       this.assignRoles();
       // ο τερματοφύλακάς σου κρατάει τη μπάλα: εσύ αποφασίζεις την πάσα (μέχρι 5")
       const gh = this.gkHolding();
-      if (gh) this.humanGK(gh); else if (this.human !== null) this.humanUpdate();
-      this.all().forEach((p) => { if (p === gh) return; if (gh || p !== this.ctrl || this.human === null) { if (p.role === 'gk') this.aiGK(p); else this.aiOutfield(p); } });
+      if (this.dual) [0, 1].forEach((s) => this.withSide(s, () => (gh && gh.team.side === s ? this.humanGK(gh) : this.humanUpdate())));
+      else if (gh) this.humanGK(gh); else if (this.human !== null) this.humanUpdate();
+      this.all().forEach((p) => {
+        if (p === gh) return;
+        const mine = this.dual ? this.isCtrl(p) && !(gh && gh.team === p.team) : !gh && p === this.ctrl && this.human !== null;
+        if (!mine) { if (p.role === 'gk') this.aiGK(p); else this.aiOutfield(p); }
+      });
       this.movePlayers();
       this.tackles();
       this.updateBall();
@@ -152,6 +186,81 @@
       this.clock += DT;
       if (this.clock >= this.halfLen) this.endHalf();
       SC.R.follow(this);
+    }
+
+    // ================= ONLINE =================
+    // στιγμιότυπο του αγώνα που στέλνει ο host στον guest (~30 φορές το δευτερόλεπτο)
+    snapshot() {
+      const r = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100;
+      const all = this.all(), b = this.ball, R = this.ref;
+      const c1 = this.ctrlFor(1), sp = this.state === 'set' && this.sp;
+      return {
+        t: r2(this.t), c: r2(this.clock), h: this.half, st: this.state, s: [this.teams[0].score, this.teams[1].score],
+        sc: this.scoringTeam ? this.scoringTeam.side : -1, sh: r(this.shake), cm: this.crowdMood,
+        d: this.teams[0].dir,
+        b: [r(b.x), r(b.y), r(b.z), r2(b.spin || 0), b.owner ? all.indexOf(b.owner) : -1],
+        p: all.map((p) => [r(p.x), r(p.y), r(p.z || 0), r2(p.yx), r2(p.yy), r2(p.phase || 0), r(p.spd || 0), p.pose || '', r2(p.poseT || 0), p.state, p.fallen ? 1 : 0, p.diveDir || 1, r2(p.holdT || 0)]),
+        rf: R ? [r(R.x), r(R.y), r2(R.yx), r2(R.yy), r2(R.phase || 0), r(R.spd || 0)] : null,
+        n: this.net.map((q) => [r2(q.amt), r(q.y), r(q.z)]),
+        k: c1 ? all.indexOf(c1) : -1, m: this.cx ? this.cx[1].mode : null,
+        sp: sp ? [sp.kind, all.indexOf(sp.taker)] : null,
+      };
+    }
+
+    // ο guest δεν τρέχει τον αγώνα: δείχνει τα στιγμιότυπα του host με ομαλή μετάβαση (interpolation)
+    guestUpdate() {
+      const S = SC.net.snaps;
+      if (this.banner) { this.banner.t -= DT; if (this.banner.t <= 0) this.banner = null; }
+      this.shake *= 0.88;
+      this.updateFx(DT);
+      if (!S.length) return;
+      const last = S[S.length - 1], D = SC.net.mode === 'p2p' ? 0.1 : 0.16;
+      if (this.rt == null || this.rt < last.t - D - 0.3 || this.rt > last.t + 0.05) this.rt = last.t - D;
+      else this.rt = Math.min(this.rt + DT, last.t);
+      let a = S[0], b = last;
+      for (let i = S.length - 1; i >= 0; i--) if (S[i].t <= this.rt) { a = S[i]; b = S[i + 1] || S[i]; break; }
+      while (S.length > 2 && S[1].t < this.rt - 0.5) S.shift();
+      const k = b.t > a.t ? clamp((this.rt - a.t) / (b.t - a.t), 0, 1) : 1;
+      this.applySnap(a, b, k);
+      this.updateCrowd();
+      SC.R.follow(this);
+    }
+
+    applySnap(a, b, k) {
+      const L = (x, y) => x + (y - x) * k, all = this.all();
+      const prevSt = this.state;
+      this.t = L(a.t, b.t); this.clock = b.c; this.half = b.h; this.state = b.st;
+      this.teams[0].score = b.s[0]; this.teams[1].score = b.s[1];
+      if (b.d !== this.teams[0].dir) { this.teams[0].dir = b.d; this.teams[1].dir = -b.d; }
+      this.scoringTeam = b.sc >= 0 ? this.teams[b.sc] : null; this.crowdMood = b.cm;
+      if (b.sh > this.shake) this.shake = b.sh;
+      all.forEach((p, i) => {
+        const A = a.p[i] || b.p[i], B = b.p[i]; if (!B) return;
+        p.x = L(A[0], B[0]); p.y = L(A[1], B[1]); p.z = L(A[2], B[2]);
+        p.yx = L(A[3], B[3]); p.yy = L(A[4], B[4]); p.fx = p.yx; p.fy = p.yy;
+        p.phase = B[5]; p.spd = L(A[6], B[6]); p.pose = B[7]; p.poseT = B[8]; p.state = B[9]; p.fallen = !!B[10]; p.diveDir = B[11]; p.holdT = B[12];
+      });
+      const bl = this.ball;
+      bl.x = L(a.b[0], b.b[0]); bl.y = L(a.b[1], b.b[1]); bl.z = L(a.b[2], b.b[2]); bl.spin = b.b[3];
+      bl.owner = b.b[4] >= 0 ? all[b.b[4]] : null;
+      if (b.rf && this.ref) { const R = this.ref, A = a.rf || b.rf; R.x = L(A[0], b.rf[0]); R.y = L(A[1], b.rf[1]); R.yx = b.rf[2]; R.yy = b.rf[3]; R.phase = b.rf[4]; R.spd = b.rf[5]; }
+      b.n.forEach((q, i) => { if (this.net[i]) { this.net[i].amt = q[0]; this.net[i].y = q[1]; this.net[i].z = q[2]; } });
+      this.ctrl = b.k >= 0 ? all[b.k] : null;
+      if (b.m && b.m !== this.mode) { this.mode = b.m; SC.input.setMode && SC.input.setMode(b.m, false); }
+      this.sp = b.sp ? { kind: b.sp[0], taker: all[b.sp[1]], T: all[b.sp[1]] ? all[b.sp[1]].team : null } : null;
+      if (this.state === 'goal' && prevSt !== 'goal' && this.scoringTeam) {
+        const T = this.scoringTeam;
+        for (let i = 0; i < 90; i++) this.parts.push({ x: bl.x, y: bl.y, z: rand(8, 22), vx: rand(-80, 80), vy: rand(-80, 80), vz: rand(40, 140), g: 80, c: SC.pick([T.kit.shirt, T.kit.second, '#ffffff', '#FF7A2F', '#ffd23f']), life: rand(1.6, 3), sz: 0.6 });
+      }
+    }
+
+    // γεγονότα από τον host: ήχοι, μεγάλα μηνύματα, αλλαγές παικτών
+    netEvents(ev) {
+      ev.forEach((e) => {
+        if (e[0] === 's') { if (SC.sfx[e[1]]) SC.sfx[e[1]](...e.slice(2)); }
+        else if (e[0] === 'b') this.banner = { text: e[1], sub: e[2], t: e[3], max: e[3], color: e[4], big: true };
+        else if (e[0] === 'sub') { const T = this.teams[e[1]], bi = T.bench.findIndex((q) => q.name === e[3]); if (bi >= 0) this.substitute(T, e[2], bi); }
+      });
     }
 
     updateFx(dt) {
@@ -204,6 +313,7 @@
     // ---------- Αλλαγές ----------
     substitute(T, pi, bi) {
       const p = T.players[pi], bd = T.bench[bi];
+      if (this.dual && p && bd && !p.isPro && T.subs < 5) this.evq.push(['sub', T.side, pi, bd.name]);
       if (!p || !bd || p.isPro || T.subs >= 5) return false;
       const out = { name: p.name, num: p.num, look: p.look, fit: p.fit, e: p.e };
       const at = SC.playerAttrs(T.t, bd.e || bd, p.role);
@@ -978,7 +1088,7 @@
           return;
         }
         if (!o || o.team === T || p.state !== 'ok' || p.tackleCd > 0 || p.role === 'gk' || o.role === 'gk' || o.immune > 0) return;
-        if (p === this.ctrl && this.human !== null) return; // ο δικός σου παίκτης κλέβει μόνο με τα κουμπιά
+        if (this.isCtrl(p)) return; // ο δικός σου παίκτης κλέβει μόνο με τα κουμπιά
         const off = dist(o.x, o.y, b.x, b.y);
         if (Math.min(dist(p.x, p.y, o.x, o.y), dist(p.x, p.y, b.x, b.y)) < 9) {
           p.tackleCd = 0.65;
@@ -1013,8 +1123,36 @@
       p.holdT = 0;
       p.decT = rand(0.08, 0.22); p.tgt = null; p.touchT = 0; p.touchCd = heavy > 0.12 ? heavy * 1.1 : 0;
       if (this.isHumanTeam(p.team) && p.role !== 'gk' && !this.lockCtrl) this.ctrl = p;
-      if (p === this.ctrl && this.buffer && this.human !== null) this.oneTouch(p);
+      if (p === this.ctrl && this.buffer && (this.human !== null)) this.oneTouch(p);
     }
+
+    // ο παίκτης σου παίρνει μπάλα στον αέρα: βολέ/κεφαλιά/πάσα/κοντρόλ με εντολή
+    aerialHuman(p, T, gx, head) {
+      const I = SC.input, b = this.ball;
+            const bf = this.buffer && this.t - this.buffer.t < 0.8 ? this.buffer : null;
+            const shootCmd = (bf && bf.k === 'a4') || I.a4;
+            const [ax, ay] = this.aimDir(p);
+            if (shootCmd && (gx - p.x) * T.dir > 0) {
+              this.buffer = null;
+              const acc = p.attrs ? 0.5 + p.attrs.sho / 300 : 0.6 + (T.r - 60) / 120;
+              const pw = head ? 0.35 + (bf && bf.p ? bf.p : 0.6) * 0.45 : 0.5 + (bf && bf.p ? bf.p : 0.6) * 0.5;
+              this.shoot(p, pw, I.y ? I.y * (GH - 6) : rand(-GH + 8, GH - 8), acc, true);
+              this.float(p, head ? 'ΚΕΦΑΛΙΑ!' : 'ΒΟΛΕ!', '#ffd23f', 1); this.snd(head ? 'header' : 'kick', 0.8);
+              return true;
+            }
+            if (bf && (bf.k === 'a1' || bf.k === 'a2' || bf.k === 'a3')) {
+              this.buffer = null; b.z = Math.min(b.z, 2);
+              if (bf.k === 'a3') this.longBall(p, 0.6); else this.humanPass(p, false, 0.3);
+              this.float(p, head ? 'ΚΕΦΑΛΙΑ ΠΑΣΑ' : 'ΠΑΣΑ ΣΤΟΝ ΑΕΡΑ', '#cfd8dc', 0.8);
+              return true;
+            }
+            if (!head) { this.take(p); this.float(p, 'ΚΟΝΤΡΟΛ', '#cfd8dc', 0.7); return true; }
+            // πάσα για σένα: περιμένει να κατέβει η μπάλα για κοντρόλ
+            if (b.passTo === p || (b.passFrom && b.passFrom.team === T)) return true;
+            // κεφαλιά προς την κατεύθυνση του joystick
+            this.release(p, ax * 130, ay * 130, 45, true); b.lastTouch = p; this.snd('header', 0.5);
+            return true;
+          }
 
     claim() {
       const b = this.ball;
@@ -1028,32 +1166,8 @@
           const p = best, T = p.team, gx = this.goalX(T), dG = dist(p.x, p.y, gx, CY);
           const head = b.z > 11;
           if (head) { p.pose = 'header'; p.poseT = 0.4; p.vz = 70; }
-          const I = SC.input, human = this.ctrl === p && this.human !== null;
-          if (human) {
-            const bf = this.buffer && this.t - this.buffer.t < 0.8 ? this.buffer : null;
-            const shootCmd = (bf && bf.k === 'a4') || I.a4;
-            const [ax, ay] = this.aimDir(p);
-            if (shootCmd && (gx - p.x) * T.dir > 0) {
-              this.buffer = null;
-              const acc = p.attrs ? 0.5 + p.attrs.sho / 300 : 0.6 + (T.r - 60) / 120;
-              const pw = head ? 0.35 + (bf && bf.p ? bf.p : 0.6) * 0.45 : 0.5 + (bf && bf.p ? bf.p : 0.6) * 0.5;
-              this.shoot(p, pw, I.y ? I.y * (GH - 6) : rand(-GH + 8, GH - 8), acc, true);
-              this.float(p, head ? 'ΚΕΦΑΛΙΑ!' : 'ΒΟΛΕ!', '#ffd23f', 1); this.snd(head ? 'header' : 'kick', 0.8);
-              return;
-            }
-            if (bf && (bf.k === 'a1' || bf.k === 'a2' || bf.k === 'a3')) {
-              this.buffer = null; b.z = Math.min(b.z, 2);
-              if (bf.k === 'a3') this.longBall(p, 0.6); else this.humanPass(p, false, 0.3);
-              this.float(p, head ? 'ΚΕΦΑΛΙΑ ΠΑΣΑ' : 'ΠΑΣΑ ΣΤΟΝ ΑΕΡΑ', '#cfd8dc', 0.8);
-              return;
-            }
-            if (!head) { this.take(p); this.float(p, 'ΚΟΝΤΡΟΛ', '#cfd8dc', 0.7); return; }
-            // πάσα για σένα: περιμένει να κατέβει η μπάλα για κοντρόλ
-            if (b.passTo === p || (b.passFrom && b.passFrom.team === T)) return;
-            // κεφαλιά προς την κατεύθυνση του joystick
-            this.release(p, ax * 130, ay * 130, 45, true); b.lastTouch = p; this.snd('header', 0.5);
-            return;
-          }
+          const human = this.isCtrl(p);
+          if (human && this.withSide(T.side, () => this.aerialHuman(p, T, gx, head))) return;
           if (dG < 150 && (gx - p.x) * T.dir > 0) {
             const acc = p.attrs ? 0.5 + p.attrs.sho / 300 : 0.55 + (T.r - 60) / 120;
             this.shoot(p, head ? 0.55 : 0.75, human && I.y ? I.y * (GH - 6) : rand(-GH + 6, GH - 6), acc, true);
@@ -1149,16 +1263,21 @@
         const g = O.players[0]; g.x = gx - d * 5; g.y = CY; g.state = 'ok';
       }
       b.owner = tk; b.lastTouch = tk; tk.holdT = 0;
-      if (this.isHumanTeam(T) && !this.lockCtrl) this.ctrl = tk;
-      if (this.isHumanTeam(O) && !this.lockCtrl) this.ctrl = this.nearest(O, x, y, null);
+      if (this.dual) { this.withSide(T.side, () => (this.ctrl = tk)); this.withSide(O.side, () => (this.ctrl = this.nearest(O, x, y, null))); }
+      else {
+        if (this.isHumanTeam(T) && !this.lockCtrl) this.ctrl = tk;
+        if (this.isHumanTeam(O) && !this.lockCtrl) this.ctrl = this.nearest(O, x, y, null);
+      }
       this.sp = { kind, T, taker: tk, x, y, t: 0 };
       this.state = 'set';
       this.say(kind === 'corner' ? 'ΚΟΡΝΕΡ' : 'ΠΛΑΓΙΟ', SC.up(T.t.name), 1, '#ffd23f', true);
       this.snd('whistle', 1);
-      if (this.human !== null && !this.demo) SC.input.setMode && SC.input.setMode(this.isHumanTeam(T) ? 'att' : 'def', !!this.lockCtrl);
+      if (this.dual) [0, 1].forEach((s) => this.withSide(s, () => { this.mode = s === T.side ? 'att' : 'def'; SC.input.setMode && SC.input.setMode(this.mode, false); }));
+      else if (this.human !== null && !this.demo) SC.input.setMode && SC.input.setMode(this.isHumanTeam(T) ? 'att' : 'def', !!this.lockCtrl);
     }
 
     updateSet() {
+      if (this.dual && this._in !== this.sp.T.side) return this.withSide(this.sp.T.side, () => this.updateSet());
       const sp = this.sp, b = this.ball, tk = sp.taker, T = sp.T, I = SC.input;
       sp.t += DT;
       this.clockStop = true;
@@ -1236,7 +1355,7 @@
         }
         const ps = Math.hypot(p.vx, p.vy);
         // ο δικός σου παίκτης: «κολλημένη» μπάλα στο πόδι, όπως στο FIFA / ISS (μικρά αγγίγματα με τον ρυθμό του βήματος)
-        if (p === this.ctrl && this.human !== null) {
+        if (this.isCtrl(p)) {
           const run = clamp(ps / 90, 0, 1), off = 3.1 + run * 0.9 + (p.sprinting ? 1.3 : 0) + Math.max(0, Math.sin(p.phase || 0)) * run * 1.1;
           const tx = p.x + p.fx * off, ty = p.y + p.fy * off + 0.5;
           const k = p.state === 'ok' ? 0.5 : 0.2;

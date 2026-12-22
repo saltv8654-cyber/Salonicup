@@ -42,6 +42,36 @@
     SC.hud.show(SC.match);
     document.getElementById('pauseBtn').hidden = false;
   };
+  // ---- online αγώνας ----
+  let netN = 0;
+  function netStep(m) {
+    const N = SC.net;
+    if (m.dual) {
+      // host: στιγμιότυπο ~30/δευτ. απευθείας ή ~15/δευτ. μέσω Supabase, γεγονότα (ήχοι κ.λπ.) αμέσως
+      netN++;
+      if (netN % (N.mode === 'p2p' ? 2 : 4) === 0) { const s = m.snapshot(); s.tt = s.t; s.t = 's'; N.sendU(s); }
+      if (m.evq.length) { N.sendR({ t: 'e', ev: m.evq }); m.evq = []; }
+    } else if (m.guest) N.sendInput(SC.input);
+    if (m.state !== 'fulltime' && !N.alive() && !m.lostShown) { m.lostShown = true; SC.ui.netLost(); }
+  }
+  SC.playOnline = (o) => {
+    SC.fullscreen();
+    ctxMatch = o;
+    SC.ui.hide();
+    SC.sfx.init(); SC.sfx.start(); SC.sfx.crowd(true);
+    const host = o.role === 'host';
+    SC.match = new SC.Match({
+      home: o.home, away: o.away, human: host ? 0 : 1, squads: o.squads, halfLen: o.half,
+      online: o.role, remoteInput: SC.net.remoteInput,
+      onHalf: (m) => { if (host) setTimeout(() => { if (SC.match === m) m.secondHalf(); }, 3500); },
+      onEnd: (m) => { if (host) { SC.net.sendR({ t: 'end', s: SC.serialSummary(m.summary()) }); setTimeout(() => SC.ui.fulltime(m, ctxMatch), 1800); } },
+    });
+    SC.input.showTouch(true);
+    SC.input.setMode('att', false);
+    SC.hud.show(SC.match);
+    document.getElementById('pauseBtn').hidden = false;
+  };
+  SC.serialSummary = (s) => Object.assign({}, s, { home: s.home.id, away: s.away.id, pro: null });
   SC.endMatch = () => {
     SC.hud.hide();
     SC.sfx.crowd(false);
@@ -53,6 +83,7 @@
   SC.quitMatch = () => { SC.endMatch(); SC.ui.home(); };
   SC.pauseGame = () => {
     const m = SC.match;
+    if (m && m.online) { if (!document.hidden) SC.ui.netMenu(); return; } // online: ο αγώνας δεν σταματάει
     if (!m || m.demo || m.paused || m.state === 'halftime' || m.state === 'fulltime') return;
     m.paused = true; SC.input.showTouch(false); SC.sfx.crowd(false); SC.ui.pause();
   };
@@ -68,7 +99,7 @@
     const m = SC.match;
     while (acc >= SC.DT) {
       acc -= SC.DT;
-      if (m) { if (!m.demo) SC.input.update(); m.update(); }
+      if (m) { if (!m.demo) SC.input.update(); m.update(); if (m.online) netStep(m); }
     }
     ctx.setTransform(SC.Q, 0, 0, SC.Q, 0, 0);
     if (m) m.render(ctx, vw, vh); else { ctx.fillStyle = '#0b0b0e'; ctx.fillRect(0, 0, vw, vh); }
@@ -113,6 +144,9 @@
     SC.input.setupTouch();
     SC.ui.home();
     if (SC.settings.gfx === '3d' && SC.GL) SC.GL.enable();
+    // link πρόσκλησης: .../arcade/?room=ΚΩΔΙΚΟΣ
+    const room = SC.net && SC.net.clean(new URLSearchParams(location.search).get('room'));
+    if (room) SC.ui.onlineJoin(room);
     requestAnimationFrame(frame);
   }
   boot();
