@@ -36,7 +36,7 @@ window.SC = window.SC || {};
     del(k) { try { localStorage.removeItem('sca_' + k); } catch (e) {} },
   };
 
-  SC.settings = Object.assign({ half: 120, diff: 1, sound: true, ctrl: 'simple', autoSprint: true, gfx: '2d' }, SC.store.get('settings', {}));
+  SC.settings = Object.assign({ half: 120, diff: 1, sound: true, ctrl: 'simple', autoSprint: true, gfx: '2d', full: true }, SC.store.get('settings', {}));
   SC.saveSettings = () => SC.store.set('settings', SC.settings);
 
   // ---- Δεδομένα ομάδων ----

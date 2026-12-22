@@ -1,0 +1,11 @@
+{
+  "name": "SALONICUP ARCADE",
+  "short_name": "ARCADE",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0B0B0E",
+  "theme_color": "#0B0B0E",
+  "icons": [{ "src": "logos/salonicup.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }]
+}
