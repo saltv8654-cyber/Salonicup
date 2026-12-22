@@ -44,6 +44,7 @@
         ${btn('pro', pro ? 'NEW CAREER' : 'CAREER')}
         ${btn('league', 'CHAMPIONSHIP')}
         ${btn('quick', 'QUICK MATCH')}
+        ${btn('online', 'ONLINE 1 VS 1')}
         ${btn('cup', 'CUP')}
         ${btn('controls', 'CONTROLS')}
         ${btn('settings', 'SETTINGS')}
@@ -53,6 +54,7 @@
       if (a === 'contPro') return UI.proHub();
       if (a === 'league') UI.pickLeague('league');
       if (a === 'quick') UI.pickLeague('quick');
+      if (a === 'online') UI.online();
       if (a === 'cup') UI.cupPool();
       if (a === 'controls') UI.controls();
       if (a === 'settings') UI.settings();
@@ -348,6 +350,110 @@
   };
 
   // ---------- Βοηθητικά ----------
+  // ================= ONLINE 1 VS 1 =================
+  const N = () => SC.net;
+  const pickMine = (title, back, onPick) => UI.pickTeam({ leagueId: SC.leagues[0].id, tabs: true, title, back, onPick });
+  const lobby = (title, body, extra = '') => show(header(title) + `<div class="panel lobby">${body}</div>${extra}`, (a, b) => lobbyAct && lobbyAct(a, b));
+  let lobbyAct = null;
+  const statusEl = (t) => { const e = $('#netStatus'); if (e) e.innerHTML = t; };
+
+  UI.online = () => {
+    N().close(true);
+    show(header('ONLINE 1 ΕΝΑΝΤΙΟΝ 1') + `
+      <div class="panel lobby"><p>Παίξε με έναν φίλο σου από άλλο κινητό. Ο ένας φτιάχνει δωμάτιο και στέλνει τον κωδικό, ο άλλος μπαίνει με τον κωδικό.</p></div>
+      <nav class="menu">${btn('host', 'ΦΤΙΑΞΕ ΔΩΜΑΤΙΟ', 'hot')}${btn('join', 'ΜΠΕΣ ΜΕ ΚΩΔΙΚΟ')}</nav>`, (a) => {
+      if (a === 'back') return UI.home();
+      if (a === 'host') pickMine('ΔΙΑΛΕΞΕ ΤΗΝ ΟΜΑΔΑ ΣΟΥ', UI.online, (t) => UI.onlineHost(t));
+      if (a === 'join') UI.onlineJoin('');
+    });
+  };
+
+  const netHandlers = (role) => {
+    const n = N();
+    n.on.lost = (why) => { if (SC.match && SC.match.online) { if (!SC.match.lostShown) { SC.match.lostShown = true; UI.netLost(); } } else if (n.role || why === 'bye') statusEl('Ο ΑΝΤΙΠΑΛΟΣ ΑΠΟΧΩΡΗΣΕ'); };
+    n.on.msg = (g) => {
+      const m = SC.match;
+      if (g.t === 'start' && role === 'guest') {
+        SC.playOnline({ role: 'guest', home: SC.team(g.home), away: SC.team(g.away), squads: g.squads, half: g.half, onDone: () => { N().close(); UI.home(); }, human: 1, online: true });
+      } else if (g.t === 'e' && m && m.guest) m.netEvents(g.ev);
+      else if (g.t === 'end' && m && m.guest) {
+        const s = Object.assign({}, g.s, { home: SC.team(g.s.home), away: SC.team(g.s.away) });
+        m.summary = () => s; m.state = 'fulltime';
+        setTimeout(() => UI.fulltime(m, { human: 1, online: true, onDone: () => { N().close(); UI.home(); } }), 1500);
+      }
+    };
+  };
+
+  UI.onlineHost = async (t) => {
+    const n = N();
+    const squad = SC.squad(t).map((e) => ({ id: e.id, name: e.name, num: e.num, goals: e.goals, ast: e.ast, cards: e.cards }));
+    lobbyAct = (a) => { if (a === 'back' || a === 'cancel') { N().close(); UI.online(); } if (a === 'share') share(); if (a === 'copy') copy(); };
+    lobby('ΔΩΜΑΤΙΟ', `<p>ΣΥΝΔΕΣΗ…</p>`);
+    netHandlers('host');
+    let code;
+    try { code = await n.host(t.id, squad); } catch (e) { return lobby('ΔΩΜΑΤΙΟ', `<p>Δεν έγινε σύνδεση. Έλεγξε το ίντερνετ και δοκίμασε ξανά.</p>`); }
+    const base = location.origin + location.pathname.replace(/index\.html$/, '');
+    const link = base + '?room=' + code;
+    const share = () => { if (navigator.share) navigator.share({ title: 'SALONICUP ARCADE', text: 'Παίξε μαζί μου στο SALONICUP ARCADE! Κωδικός: ' + code, url: link }).catch(() => {}); else copy(); };
+    const copy = () => { try { navigator.clipboard.writeText(link).then(() => statusEl('ΤΟ LINK ΑΝΤΙΓΡΑΦΗΚΕ')); } catch (_) {} };
+    lobby('ΔΩΜΑΤΙΟ', `
+      <p class="mut">Η ΟΜΑΔΑ ΣΟΥ</p><b class="lteam">${logo(t, 'sm')} ${E(SC.up(t.name))}</b>
+      <p class="mut">ΚΩΔΙΚΟΣ ΔΩΜΑΤΙΟΥ</p><div class="code">${code}</div>
+      <p id="netStatus" class="blink">ΠΕΡΙΜΕΝΟΥΜΕ ΑΝΤΙΠΑΛΟ…</p>`,
+      `<nav class="menu">${btn('share', 'ΣΤΕΙΛΕ ΣΤΟΝ ΦΙΛΟ ΣΟΥ', 'hot')}${btn('copy', 'ΑΝΤΙΓΡΑΦΗ LINK')}${btn('cancel', 'ΑΚΥΡΩΣΗ')}</nav>`);
+    n.on.paired = (d) => { const o = SC.team(d.team); statusEl(`ΑΝΤΙΠΑΛΟΣ: <b>${E(SC.up(o ? o.name : '?'))}</b><br>ΣΥΝΔΕΣΗ…`); };
+    n.on.ready = () => {
+      const away = SC.team(n.guestTeam);
+      if (!away) return statusEl('ΑΓΝΩΣΤΗ ΟΜΑΔΑ ΑΝΤΙΠΑΛΟΥ');
+      statusEl(`ΑΝΤΙΠΑΛΟΣ: <b>${E(SC.up(away.name))}</b><br>ΞΕΚΙΝΑΜΕ!`);
+      const sq2 = (n.guestSquad && n.guestSquad.length >= 5 ? n.guestSquad : SC.squad(away));
+      const start = { t: 'start', home: t.id, away: away.id, squads: [squad, sq2], half: SC.settings.half };
+      setTimeout(() => {
+        if (N().role !== 'host') return;
+        N().sendR(start);
+        SC.playOnline({ role: 'host', home: t, away, squads: start.squads, half: start.half, human: 0, online: true, onDone: () => { N().close(); UI.home(); } });
+      }, 1200);
+    };
+  };
+
+  UI.onlineJoin = (pre) => {
+    N().close(true);
+    show(header('ΜΠΕΣ ΜΕ ΚΩΔΙΚΟ') + `
+      <div class="panel lobby"><p class="mut">ΚΩΔΙΚΟΣ ΔΩΜΑΤΙΟΥ</p>
+      <input id="roomCode" class="codein" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${E(pre || '')}" aria-label="Κωδικός δωματίου" placeholder="ΧΧΧΧΧ">
+      <p id="netStatus"></p></div>
+      <nav class="menu">${btn('go', 'ΣΥΝΕΧΕΙΑ ►', 'hot')}</nav>`, (a) => {
+      if (a === 'back') return UI.online();
+      if (a === 'go') {
+        const code = N().clean($('#roomCode').value);
+        if (code.length !== 5) return statusEl('Ο ΚΩΔΙΚΟΣ ΕΧΕΙ 5 ΓΡΑΜΜΑΤΑ/ΑΡΙΘΜΟΥΣ');
+        pickMine('ΔΙΑΛΕΞΕ ΤΗΝ ΟΜΑΔΑ ΣΟΥ', () => UI.onlineJoin(code), (t) => UI.onlineGuest(code, t));
+      }
+    });
+  };
+
+  UI.onlineGuest = async (code, t) => {
+    const n = N();
+    const squad = SC.squad(t).map((e) => ({ id: e.id, name: e.name, num: e.num, goals: e.goals, ast: e.ast, cards: e.cards }));
+    lobbyAct = (a) => { if (a === 'back' || a === 'cancel') { N().close(); UI.online(); } };
+    lobby('ΔΩΜΑΤΙΟ ' + E(code), `<p class="mut">Η ΟΜΑΔΑ ΣΟΥ</p><b class="lteam">${logo(t, 'sm')} ${E(SC.up(t.name))}</b><p id="netStatus" class="blink">ΑΝΑΖΗΤΗΣΗ ΔΩΜΑΤΙΟΥ…</p>`, `<nav class="menu">${btn('cancel', 'ΑΚΥΡΩΣΗ')}</nav>`);
+    netHandlers('guest');
+    n.on.paired = (d) => { const o = SC.team(d.team); statusEl(`ΑΝΤΙΠΑΛΟΣ: <b>${E(SC.up(o ? o.name : '?'))}</b><br>ΣΥΝΔΕΣΗ…`); };
+    n.on.ready = () => statusEl('ΣΥΝΔΕΘΗΚΑΜΕ! Ο ΑΝΤΙΠΑΛΟΣ ΞΕΚΙΝΑΕΙ ΤΟΝ ΑΓΩΝΑ…');
+    n.on.full = () => statusEl('ΤΟ ΔΩΜΑΤΙΟ ΕΙΝΑΙ ΓΕΜΑΤΟ');
+    try { await n.join(code, t.id, squad); } catch (e) { return statusEl('Δεν έγινε σύνδεση. Έλεγξε το ίντερνετ.'); }
+    setTimeout(() => { if (N().role === 'guest' && !N().peer) statusEl('ΔΕΝ ΒΡΕΘΗΚΕ ΔΩΜΑΤΙΟ ΜΕ ΑΥΤΟΝ ΤΟΝ ΚΩΔΙΚΟ. ΠΕΡΙΜΕΝΟΥΜΕ…'); }, 10000);
+  };
+
+  // μενού κατά τη διάρκεια online αγώνα (ο αγώνας συνεχίζει)
+  UI.netMenu = () => show(`<h2 class="big">ONLINE ΑΓΩΝΑΣ</h2><p class="sub">Ο ΑΓΩΝΑΣ ΣΥΝΕΧΙΖΕΤΑΙ</p><nav class="menu">${btn('go', '► ΣΥΝΕΧΕΙΑ', 'hot')}${btn('quit', 'ΑΠΟΧΩΡΗΣΗ')}</nav>`, (a) => {
+    if (a === 'go') return UI.hide();
+    if (a === 'quit') { N().close(); SC.endMatch(); UI.home(); }
+  });
+  UI.netLost = () => show(`<h2 class="big">Η ΣΥΝΔΕΣΗ ΧΑΘΗΚΕ</h2><p class="sub">Ο ΑΝΤΙΠΑΛΟΣ ΑΠΟΣΥΝΔΕΘΗΚΕ Ή ΒΓΗΚΕ ΑΠΟ ΤΟ ΠΑΙΧΝΙΔΙ</p><nav class="menu">${btn('quit', '► ΕΞΟΔΟΣ', 'hot')}</nav>`, (a) => {
+    if (a === 'quit') { N().close(true); SC.endMatch(); UI.home(); }
+  });
+
   UI.confirm = (q, yes, no) => show(`<h2 class="big">${q}</h2><nav class="menu row">${btn('y', 'ΝΑΙ', 'hot')}${btn('n', 'ΟΧΙ')}</nav>`, (a) => (a === 'y' ? yes() : no()));
 
   UI.controls = () => show(header('ΧΕΙΡΙΣΜΟΣ') + `

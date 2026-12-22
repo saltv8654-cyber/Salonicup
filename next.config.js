@@ -12,7 +12,7 @@ module.exports = {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: blob:",
-      "connect-src 'self'",
+      "connect-src 'self' https://ulnllizqtgenkdgzdnus.supabase.co wss://ulnllizqtgenkdgzdnus.supabase.co",
       "media-src 'self' data: blob:",
       "worker-src 'none'",
       "object-src 'none'",
