@@ -394,12 +394,15 @@
       <h4>ΓΡΑΦΙΚΑ</h4><div class="tabs">${opt('gfx', '2d', '2D ΚΛΑΣΙΚΑ')}${opt('gfx', '3d', '3D (BETA)')}</div>
       <h4>ΑΥΤΟΜΑΤΟ ΣΠΡΙΝΤ (JOYSTICK ΤΕΡΜΑ ΣΤΗΝ ΑΚΡΗ)</h4><div class="tabs">${opt('autoSprint', true, 'ΝΑΙ')}${opt('autoSprint', false, 'ΟΧΙ')}</div>
       <h4>ΔΥΣΚΟΛΙΑ</h4><div class="tabs">${opt('diff', 0, 'ΕΥΚΟΛΟ')}${opt('diff', 1, 'ΚΑΝΟΝΙΚΟ')}${opt('diff', 2, 'ΔΥΣΚΟΛΟ')}</div>
-      <h4>ΗΧΟΣ</h4><div class="tabs">${opt('sound', true, 'ΝΑΙ')}${opt('sound', false, 'ΟΧΙ')}</div></div>`, (a) => {
+      <h4>ΗΧΟΣ</h4><div class="tabs">${opt('sound', true, 'ΝΑΙ')}${opt('sound', false, 'ΟΧΙ')}</div>
+      <h4>ΠΛΗΡΗΣ ΟΘΟΝΗ</h4><div class="tabs">${opt('full', true, 'ΝΑΙ')}${opt('full', false, 'ΟΧΙ')}</div></div>`, (a) => {
       if (a === 'back') return UI.home();
       const [k, v] = a.split(':');
-      S[k] = k === 'sound' || k === 'autoSprint' ? v === 'true' : k === 'ctrl' || k === 'gfx' ? v : +v;
+      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' ? v === 'true' : k === 'ctrl' || k === 'gfx' ? v : +v;
       if (k === 'gfx' && v === '3d' && SC.GL) SC.GL.enable();
-      SC.saveSettings(); UI.settings();
+      SC.saveSettings();
+      if (k === 'full') S.full ? SC.fullscreen() : SC.exitFullscreen();
+      UI.settings();
     });
   };
 

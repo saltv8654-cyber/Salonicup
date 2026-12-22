@@ -3,6 +3,36 @@
 module.exports = {
   images: { remotePatterns: [{ protocol: 'https', hostname: '**.supabase.co' }] },
   // SALONICUP ARCADE: στατικό παιχνίδι στο public/arcade
+  // Κεφαλίδες ασφαλείας μόνο για το παιχνίδι: φορτώνει μόνο δικά του αρχεία (+ Google Fonts),
+  // δεν μιλάει με κανέναν server και δεν μπαίνει σε iframe άλλου site.
+  async headers() {
+    const csp = [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com",
+      "img-src 'self' data: blob:",
+      "connect-src 'self'",
+      "media-src 'self' data: blob:",
+      "worker-src 'none'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'none'",
+      "frame-ancestors 'self'",
+    ].join('; ')
+    const sec = [
+      { key: 'Content-Security-Policy', value: csp },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' },
+      { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+    ]
+    return [
+      { source: '/arcade', headers: sec },
+      { source: '/arcade/:path*', headers: sec },
+    ]
+  },
   async rewrites() {
     return [{ source: '/arcade', destination: '/arcade/index.html' }]
   },

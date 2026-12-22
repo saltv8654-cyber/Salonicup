@@ -177,6 +177,16 @@ export default async function Home({
       )}
 
       <div className="px-3.5 pt-4">
+        {/* SALONICUP ARCADE — το παιχνίδι (στατική σελίδα στο /arcade) */}
+        <a href="/arcade"
+          className="mb-4 flex items-center gap-3 px-3.5 py-3 rounded-xl bg-turf border border-lit/30 active:opacity-70">
+          <span className="text-xl" aria-hidden="true">🎮</span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-[13px] font-black tracking-[0.12em] text-chalk">SALONICUP ARCADE</span>
+            <span className="block text-[11px] text-dim">Παίξε με τις ομάδες του πρωταθλήματος</span>
+          </span>
+          <span className="text-lit text-[12px] font-extrabold">ΠΑΙΞΕ ›</span>
+        </a>
         {!leagueGroups.length ? (
           <Empty>Δεν υπάρχουν αγώνες.</Empty>
         ) : (

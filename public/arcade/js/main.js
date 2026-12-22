@@ -28,6 +28,7 @@
   };
 
   SC.play = (o) => {
+    SC.fullscreen();
     ctxMatch = o;
     SC.ui.hide();
     SC.sfx.init(); SC.sfx.start(); SC.sfx.crowd(true);
@@ -73,6 +74,32 @@
     if (m) m.render(ctx, vw, vh); else { ctx.fillStyle = '#0b0b0e'; ctx.fillRect(0, 0, vw, vh); }
     requestAnimationFrame(frame);
   }
+
+  // ---- πλήρης οθόνη: χωρίς καρτέλες και μπάρα του browser ----
+  // Οι browsers την επιτρέπουν μόνο μετά από άγγιγμα, γι' αυτό τη ζητάμε στο πρώτο άγγιγμα
+  // και ξανά όταν ξεκινάει αγώνας (αν ο παίκτης βγήκε).
+  const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const standalone = () => (window.matchMedia && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) || navigator.standalone === true;
+  SC.fullscreen = () => {
+    if (!SC.settings.full || isFull() || standalone()) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) return SC.iosHint && SC.iosHint();
+    try { const p = req.call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+  };
+  SC.exitFullscreen = () => { try { if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} };
+  // iPhone: ο Safari δεν έχει πλήρη οθόνη για σελίδες → μια φορά οδηγία για «Προσθήκη στην οθόνη Αφετηρίας»
+  SC.iosHint = () => {
+    const ios = /iPhone|iPod/.test(navigator.userAgent);
+    if (!ios || standalone() || SC.store.get('iosHint', false)) return;
+    SC.store.set('iosHint', true);
+    const d = document.createElement('div');
+    d.className = 'ioshint';
+    d.innerHTML = '<b>ΠΛΗΡΗΣ ΟΘΟΝΗ ΣΤΟ IPHONE</b><span>Πάτα Κοινοποίηση ⬆️ και μετά «Προσθήκη στην οθόνη Αφετηρίας». Το παιχνίδι θα ανοίγει από εκεί χωρίς καρτέλες.</span><button>ΟΚ</button>';
+    d.querySelector('button').onclick = () => d.remove();
+    document.getElementById('app').appendChild(d);
+  };
+  addEventListener('pointerdown', () => SC.fullscreen(), { once: true, capture: true });
 
   // ---- εκκίνηση ----
   async function boot() {
