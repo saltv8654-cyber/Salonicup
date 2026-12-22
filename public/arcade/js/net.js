@@ -22,24 +22,44 @@
   // ---------- Supabase Realtime (πρωτόκολλο Phoenix, χωρίς βιβλιοθήκη) ----------
   function wsSend(event, payload) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ topic, event, payload, ref: String(ref++), join_ref: '1' })); }
   function sig(k, d) { wsSend('broadcast', { type: 'broadcast', event: 'm', payload: { from: me, k, d } }); }
+  // Σύνδεση στο κανάλι του δωματίου. Στο κινητό η σύνδεση κόβεται όταν η εφαρμογή πάει στο παρασκήνιο
+  // (π.χ. όταν στέλνεις τον κωδικό στο Viber), οπότε ξανασυνδεόμαστε μόνοι μας στο ίδιο δωμάτιο.
+  let reconnT = null, tries = 0;
   function open(code) {
+    topic = 'realtime:sca-' + code;
     return new Promise((res, rej) => {
-      topic = 'realtime:sca-' + code;
-      ws = new WebSocket(WS_URL);
-      const to = setTimeout(() => rej(new Error('timeout')), 10000);
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ topic, event: 'phx_join', payload: { config: { broadcast: { self: false, ack: false }, presence: { key: '' }, private: false } }, ref: String(ref++), join_ref: '1' }));
-        hb = setInterval(() => ws && ws.readyState === 1 && ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(ref++) })), 25000);
+      const w = new WebSocket(WS_URL);
+      ws = w;
+      let joined = false;
+      const to = setTimeout(() => { if (!joined) { rej(new Error('timeout')); try { w.close(); } catch (_) {} } }, 10000);
+      w.onopen = () => {
+        w.send(JSON.stringify({ topic, event: 'phx_join', payload: { config: { broadcast: { self: false, ack: false }, presence: { key: '' }, private: false } }, ref: String(ref++), join_ref: '1' }));
+        clearInterval(hb);
+        hb = setInterval(() => w.readyState === 1 && w.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(ref++) })), 25000);
       };
-      ws.onmessage = (e) => {
+      w.onmessage = (e) => {
         let m; try { m = JSON.parse(e.data); } catch (_) { return; }
-        if (m.event === 'phx_reply' && m.topic === topic && m.payload && m.payload.status === 'ok' && to) { clearTimeout(to); res(); }
+        if (m.event === 'phx_reply' && m.topic === topic && m.payload && m.payload.status === 'ok' && !joined) { joined = true; tries = 0; clearTimeout(to); res(); emit('online'); }
         if (m.event === 'broadcast' && m.payload && m.payload.event === 'm') onSig(m.payload.payload || {});
       };
-      ws.onerror = () => { clearTimeout(to); rej(new Error('ws')); };
-      ws.onclose = () => { if (N.role) emit('lost', 'ws'); };
+      w.onerror = () => { if (!joined) { clearTimeout(to); rej(new Error('ws')); } };
+      w.onclose = () => { if (ws === w && N.role) scheduleReconnect(); };
     });
   }
+  function scheduleReconnect(now) {
+    if (!N.role || reconnT) return;
+    emit('offline');
+    reconnT = setTimeout(() => {
+      reconnT = null;
+      if (!N.role || (ws && ws.readyState <= 1)) return;
+      tries++;
+      open(N.code).then(() => { if (N.role === 'guest' && !N.peer) sig('hello', { team: N.myTeam, squad: N.mySquad }); if (N.role === 'host' && N.peer) sig('welcome', { to: N.peer, team: N.myTeam }); })
+        .catch(() => scheduleReconnect());
+    }, now ? 0 : Math.min(5000, 600 * (tries + 1)));
+  }
+  // όταν ο παίκτης γυρίζει στην εφαρμογή, ελέγχουμε αμέσως τη σύνδεση
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && N.role && (!ws || ws.readyState > 1)) { clearTimeout(reconnT); reconnT = null; scheduleReconnect(true); } });
+  N._drop = () => ws && ws.close();
 
   // ---------- σήματα δωματίου ----------
   function onSig(m) {
@@ -72,7 +92,10 @@
     clearTimeout(readyT);
     // αν σε 7" δεν έχει γίνει απευθείας σύνδεση, συνεχίζουμε μέσω Supabase
     readyT = setTimeout(() => { if (!N.mode) { N.mode = 'relay'; emit('ready'); } }, 7000);
+    clearInterval(keepT);
     keepT = setInterval(() => N.sendR({ t: 'k' }), 1000);
+    try { pc && pc.close(); } catch (_) {}
+    pc = dcU = dcR = null;
     if (!window.RTCPeerConnection) return;
     try {
       pc = new RTCPeerConnection({ iceServers: ICE });
@@ -136,11 +159,11 @@
     const wasRole = N.role;
     N.role = null;
     try { if (!quiet && wasRole && N.peer) sig('bye', { to: N.peer }); } catch (_) {}
-    clearInterval(hb); clearInterval(helloT); clearInterval(keepT); clearTimeout(readyT);
+    clearInterval(hb); clearInterval(helloT); clearInterval(keepT); clearTimeout(readyT); clearTimeout(reconnT); reconnT = null; tries = 0;
     try { dcU && dcU.close(); dcR && dcR.close(); pc && pc.close(); } catch (_) {}
     const w = ws; ws = null; setTimeout(() => { try { w && w.close(); } catch (_) {} }, quiet ? 0 : 300);
     pc = dcU = dcR = null; N.peer = null; N.mode = null; N.snaps = []; N.remoteInput = mkInput(); N.code = null; lastIn = '';
   };
   N.alive = () => Date.now() - N.seen < 8000;
-  addEventListener('pagehide', () => N.role && N.close());
+  addEventListener('pagehide', (e) => { if (N.role && !e.persisted) N.close(); });
 })(window.SC);

@@ -370,7 +370,10 @@
 
   const netHandlers = (role) => {
     const n = N();
-    n.on.lost = (why) => { if (SC.match && SC.match.online) { if (!SC.match.lostShown) { SC.match.lostShown = true; UI.netLost(); } } else if (n.role || why === 'bye') statusEl('Ο ΑΝΤΙΠΑΛΟΣ ΑΠΟΧΩΡΗΣΕ'); };
+    n.on.lost = (why) => { if (SC.match && SC.match.online) { if (!SC.match.lostShown) { SC.match.lostShown = true; UI.netLost(); } } else if (why === 'bye') { statusEl('Ο ΑΝΤΙΠΑΛΟΣ ΑΠΟΧΩΡΗΣΕ' + (role === 'host' ? '. ΠΕΡΙΜΕΝΟΥΜΕ ΑΛΛΟΝ…' : '')); if (role === 'host') { n.peer = null; } } };
+    let waitTxt = null;
+    n.on.offline = () => { const e = $('#netStatus'); if (e && !waitTxt) { waitTxt = e.innerHTML; } statusEl('ΕΠΑΝΑΣΥΝΔΕΣΗ…'); };
+    n.on.online = () => { if (waitTxt) { statusEl(waitTxt); waitTxt = null; } };
     n.on.msg = (g) => {
       const m = SC.match;
       if (g.t === 'start' && role === 'guest') {
