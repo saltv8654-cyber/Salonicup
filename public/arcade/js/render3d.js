@@ -36,12 +36,15 @@
     const b = m.ball;
     let lead = b.owner ? b.owner.team.dir * 22 + b.owner.vx * 0.35 : b.vx * 0.22;
     if (b.owner) { const gx = b.owner.team.dir > 0 ? PW : 0; if (Math.abs(gx - b.x) < 200) lead += b.owner.team.dir * 18; }
-    const tx = b.x + lead;
+    let tx = b.x + lead;
+    // τηλεοπτικές λήψεις: επανάληψη (πιο κοντά στη μπάλα), κοντινό στον σκόρερ
+    if (m.camMode) tx = m.camMode.k === 'close' && m.camMode.p ? m.camMode.p.x : b.x;
     if (snap) { cam.x = tx; cam.v = 0; }
     else { cam.v += (tx - cam.x) * 0.012 - cam.v * 0.2; cam.v = SC.clamp(cam.v, -9, 9); cam.x += cam.v; }
     const sp = Math.hypot(b.vx, b.vy);
     const nearGoal = Math.min(b.x, PW - b.x) < 110 && b.z < 4 ? 0.025 : 0;
-    const tz = 1 + nearGoal - SC.clamp(b.z / 70, 0, 0.07) - SC.clamp((sp - 200) / 3000, 0, 0.04);
+    let tz = 1 + nearGoal - SC.clamp(b.z / 70, 0, 0.07) - SC.clamp((sp - 200) / 3000, 0, 0.04);
+    if (m.camMode) tz = m.camMode.k === 'close' ? 1.6 : 1.25;
     cam.zoom += (tz - cam.zoom) * (snap ? 1 : 0.025);
     const hw = cam.vw / 2 / cam.sMid / cam.zoom;
     if (hw * 2 > PW + 140) cam.x = PW / 2;
