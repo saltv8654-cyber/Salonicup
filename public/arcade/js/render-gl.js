@@ -411,8 +411,9 @@
   const HUM = { ready: false };
   function loadHuman() {
     if (HUM.loading) return;
-    HUM.loading = Promise.all([fetch('models/player.json').then((r) => r.json()), fetch('models/player.bin').then((r) => r.arrayBuffer())])
-      .then(([meta, bin]) => {
+    HUM.loading = Promise.all([fetch('models/player.json').then((r) => r.json()), fetch('models/player.bin').then((r) => r.arrayBuffer()), fetch('models/anims.json').then((r) => r.json()).catch(() => null)])
+      .then(([meta, bin, anims]) => {
+        if (anims) loadAnims(anims, meta);
         const TL = new THREE.TextureLoader();
         const ld = (u) => { const t = TL.load(u); t.anisotropy = 4; t.flipY = false; return t; };
         HUM.meta = meta;
@@ -455,6 +456,90 @@
         if (built) built.uid = null; // ξαναστήνουμε τη σκηνή με τους νέους παίκτες
       })
       .catch((e) => { console.warn('human model', e); HUM.failed = true; });
+  }
+
+  // ---------- κινήσεις από motion capture (Mixamo), μεταφερμένες στον σκελετό μας ----------
+  function loadAnims(A, meta) {
+    const nb = A.bones.length;
+    if (nb !== meta.bones.length) return;
+    HUM.clips = {};
+    Object.keys(A.clips).forEach((k) => {
+      const c = A.clips[k], raw = atob(c.q), i16 = new Int16Array(raw.length / 2);
+      for (let i = 0; i < i16.length; i++) i16[i] = raw.charCodeAt(i * 2) | (raw.charCodeAt(i * 2 + 1) << 8);
+      const q = new Float32Array(i16.length); for (let i = 0; i < q.length; i++) q[i] = i16[i] / 32767;
+      HUM.clips[k] = { n: c.n, T: c.T, hit: c.hit, dy: Float32Array.from(c.dy), q, nb };
+    });
+  }
+  // δείγμα κίνησης τη στιγμή t (γραμμική ανάμειξη καρέ) → out: τετράδες ανά κόκαλο, επιστρέφει ύψος λεκάνης
+  function sampleClip(c, t, out, loop) {
+    const f = (loop ? ((t / c.T) % 1 + 1) % 1 : Math.min(1, Math.max(0, t / c.T))) * (c.n - 1);
+    const a = Math.floor(f), b = Math.min(c.n - 1, a + 1), k = f - a, nb = c.nb;
+    for (let i = 0; i < nb * 4; i += 4) {
+      const ia = a * nb * 4 + i, ib = b * nb * 4 + i;
+      let d = c.q[ia] * c.q[ib] + c.q[ia + 1] * c.q[ib + 1] + c.q[ia + 2] * c.q[ib + 2] + c.q[ia + 3] * c.q[ib + 3], sg = d < 0 ? -1 : 1;
+      let x = c.q[ia] * (1 - k) + c.q[ib] * k * sg, y = c.q[ia + 1] * (1 - k) + c.q[ib + 1] * k * sg, z = c.q[ia + 2] * (1 - k) + c.q[ib + 2] * k * sg, w = c.q[ia + 3] * (1 - k) + c.q[ib + 3] * k * sg;
+      const l = Math.hypot(x, y, z, w) || 1; out[i] = x / l; out[i + 1] = y / l; out[i + 2] = z / l; out[i + 3] = w / l;
+    }
+    return c.dy[a] * (1 - k) + c.dy[b] * k;
+  }
+  function mixQ(a, b, w, out) {
+    for (let i = 0; i < a.length; i += 4) {
+      const d = a[i] * b[i] + a[i + 1] * b[i + 1] + a[i + 2] * b[i + 2] + a[i + 3] * b[i + 3], sg = d < 0 ? -1 : 1;
+      let x = a[i] * (1 - w) + b[i] * w * sg, y = a[i + 1] * (1 - w) + b[i + 1] * w * sg, z = a[i + 2] * (1 - w) + b[i + 2] * w * sg, q = a[i + 3] * (1 - w) + b[i + 3] * w * sg;
+      const l = Math.hypot(x, y, z, q) || 1; out[i] = x / l; out[i + 1] = y / l; out[i + 2] = z / l; out[i + 3] = q / l;
+    }
+  }
+  // ποια κίνηση για κάθε ενέργεια του παιχνιδιού: [κίνηση, από πότε ξεκινάει (πριν την επαφή), ταχύτητα, διάρκεια]
+  function actionFor(o, pose) {
+    const C = HUM.clips, run = (o.spd || 0) > 0.55;
+    const at = (k, lead, rate, dur) => (C[k] ? { k, t: Math.max(0, C[k].hit - lead), rate, end: Math.min(C[k].T, Math.max(0, C[k].hit - lead) + dur * rate) } : null);
+    switch (pose) {
+      case 'kick': case 'volley': return at('strike', 0.1, 1.2, 0.8);
+      case 'place': case 'chip': case 'pass': return at('strike', 0.08, 1.35, 0.65);
+      case 'long': return at('penalty', 0.14, 1.25, 0.8);
+      case 'header': case 'jump': return at('header', 0.28, 1.2, 0.85);
+      case 'slide': return C.tackle3 ? { k: 'tackle3', t: 0.45, rate: 1.5, end: 1.9 } : null;
+      case 'fall': return C.trip ? { k: 'trip', t: 0.35, rate: 1.3, end: 1.45 } : null;
+      case 'dive': { const k = (o.diveDir || 1) > 0 ? 'gkDiveM' : 'gkDive'; return C[k] ? { k, t: 0.55, rate: 1.7, end: 2.2 } : null; }
+      case 'punch': return C.gkBlock ? { k: 'gkBlock', t: 0.6, rate: 1.6, end: 1.7 } : null;
+      default: return null;
+    }
+  }
+  // στάσεις που μένουν στο «χειροκίνητο» σύστημα (πανηγυρισμοί κ.λπ.)
+  const PROC = { cheer: 1, kneel: 1, plane: 1, shh: 1, ear: 1, fist: 1, dance: 1, shoulder: 1, tackle: 1, spin: 1, catch: 1, touch: 1 };
+  GL._dbg = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o) r = { act: M.act && M.act.k, t: M.act && M.act.t, wc: M.wc, lp: M.lastPose }; }); return r; };
+  function clipPose(m, o, M) {
+    const C = HUM.clips; if (!C) return 0;
+    const pose = (o.rpose ?? o.pose) || '';
+    const nb = HUM.bones.length;
+    M.qa = M.qa || new Float32Array(nb * 4); M.qb = M.qb || new Float32Array(nb * 4); M.qc = M.qc || new Float32Array(nb * 4);
+    M.dt = Math.min(0.1, Math.max(0, m.t - (M.lt ?? m.t))); M.lt = m.t;
+    // νέα ενέργεια;
+    if (pose !== M.lastPose) {
+      const a = actionFor(o, pose);
+      if (a) { M.act = a; M.actW = M.actW || 0; }
+      M.lastPose = pose;
+    }
+    // κίνηση στη θέση (ηρεμία ↔ τρέξιμο, συγχρονισμένα με τον βηματισμό του παιχνιδιού)
+    const gk = o.role === 'gk';
+    const idle = C[gk ? 'gkIdle' : 'idle'], jog = C.jog;
+    M.it = (M.it || Math.random() * 3) + M.dt;
+    let dy = sampleClip(idle, M.it, M.qa, true);
+    const wj = Math.min(1, Math.max(0, ((o.spd || 0) - 0.06) / 0.3));
+    if (wj > 0) { const d2 = sampleClip(jog, ((o.phase || 0) / (Math.PI * 2)) * jog.T, M.qb, true); mixQ(M.qa, M.qb, wj, M.qa); dy = dy * (1 - wj) + d2 * wj; }
+    // ενέργεια (σουτ, κεφαλιά, τάκλιν, βουτιά…)
+    if (M.act) {
+      const a = M.act, c = C[a.k];
+      a.t += M.dt * a.rate;
+      const left = a.end - a.t;
+      M.actW = left <= 0 ? 0 : Math.min(1, (M.actW || 0) + M.dt / 0.07, left / 0.22);
+      if (left <= 0) M.act = null;
+      else { const d3 = sampleClip(c, a.t, M.qb, false); mixQ(M.qa, M.qb, M.actW, M.qa); dy = dy * (1 - M.actW) + d3 * M.actW; }
+    }
+    // πόσο «μετράει» η κίνηση: 0 όταν η στάση είναι πανηγυρισμός ή ειδική
+    const want = (PROC[pose] && !M.act) || (o.state !== 'ok' && o.state !== 'rec' && !M.act) ? 0 : 1;
+    M.wc = (M.wc ?? 1) + Math.max(-M.dt / 0.15, Math.min(M.dt / 0.15, want - (M.wc ?? 1)));
+    return dy;
   }
 
   // υλικό με χρώματα ομάδας: περιοχές 0 δέρμα, 1 φανέλα, 2 σορτσάκι, 3 κάλτσες, 4 παπούτσια, 5 πήχης, 6 χέρια
@@ -619,6 +704,21 @@
       const ca = B[I['calf_' + s]]; ca.updateWorldMatrix(false, false); aimBone(ca, I['calf_' + s], A.clone().sub(K));
       const ft = B[I['foot_' + s]]; ft.updateWorldMatrix(false, false); aimBone(ft, I['foot_' + s], T.clone().sub(A).add(new THREE.Vector3(0, -0.35, 0)));
     });
+    // πάνω από το «χειροκίνητο» αποτέλεσμα, οι κινήσεις motion capture
+    const dyc = clipPose(m, o, M);
+    if (HUM.clips && M.wc > 0.01) {
+      const q = M.qa, w = M.wc, yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fwd.x, fwd.z));
+      const rq = HUM.bwq[0], tmp = new THREE.Quaternion(), out = new THREE.Quaternion();
+      B.forEach((b, i) => {
+        if (i === 0) return;
+        tmp.set(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]);
+        if (i === I.pelvis) { out.copy(rq).invert().multiply(yaw).multiply(rq).multiply(tmp); tmp.copy(out); }
+        b.quaternion.slerp(tmp, w);
+      });
+      const py = (HUM.bwp[I.pelvis].y + dyc) * HUM.S * (M.hgt || 1);
+      const tp = B[0].worldToLocal(new THREE.Vector3(hipC.x, py, hipC.z));
+      pel.position.lerp(tp, w);
+    }
     const z = o.z || 0;
     M.shadow.position.set(o.x, 0.06, o.y + 0.6); const sc = 6.5 * Math.max(0.4, 1 - z / 40); M.shadow.scale.set(sc, sc * 0.7, 1);
   }
