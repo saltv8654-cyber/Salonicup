@@ -434,7 +434,7 @@
           g.setIndex(new THREE.BufferAttribute(arr(p.idx), 1));
           return g;
         };
-        HUM.geo = {}; Object.keys(meta.parts).forEach((k) => (HUM.geo[k] = mk(meta.parts[k], k === 'body')));
+        HUM.geo = {}; Object.keys(meta.parts).forEach((k) => (HUM.geo[k] = mk(meta.parts[k], k === 'body' || k === 'cloth')));
         // σκελετός σε κατάσταση ηρεμίας
         const M4 = (a) => new THREE.Matrix4().fromArray(a);
         HUM.bones = meta.bones.map((b) => { const m = M4(b.m), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(p, q, s); return { name: b.name, parent: b.parent, p, q, s, ibm: M4(b.ibm) }; });
@@ -468,7 +468,7 @@
     x.fillStyle = ink; x.fillText(String(num), 64, 68);
     const t = tex(c); texCache.set(k, t); return t;
   }
-  function kitMat(o) {
+  function kitMat(o, opt = {}) {
     const kit = o.kit || {}, look = o.look || {}, D = HUM.meta.decal;
     const sec = kit.second && kit.second !== '#111318' ? kit.second : SC.shade(kit.shirt || '#888', -0.35);
     const light = SC.lum(kit.shirt || '#888') > 0.55;
@@ -480,12 +480,13 @@
       uSocks: { value: new THREE.Color(kit.socks || kit.shirt || '#111') }, uBoots: { value: new THREE.Color(look.boots || '#111') }, uSkin: { value: tint },
       uPat: { value: kit.gk ? 0 : PAT[kit.pat] || 0 }, uGK: { value: kit.gk ? 1 : 0 }, uHasNum: { value: hasNum ? 1 : 0 },
       uNum: { value: hasNum ? numTex(o.num, light ? '#15161c' : '#ffffff') : HUM.tex.eye }, uDec: { value: new THREE.Vector4(D.x0, D.x1, D.y0, D.y1) },
+      uCloth: { value: opt.cloth ? 1 : 0 }, uSlim: { value: opt.slim || 1 }, uSlimZ: { value: opt.slimZ || 1 },
     };
     const m = new THREE.MeshPhongMaterial({ map: HUM.tex.body, shininess: 12, specular: new THREE.Color('#151515') });
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'attribute vec4 aR1;\nattribute vec2 aR2;\nvarying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvR1 = aR1; vR2 = aR2; vBind = position;');
-      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin;\nuniform float uPat, uGK, uHasNum;\nuniform sampler2D uNum;\nuniform vec4 uDec;\n' +
+      sh.vertexShader = 'attribute vec4 aR1;\nattribute vec2 aR2;\nvarying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nuniform float uSlim, uSlimZ;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvR1 = aR1; vR2 = aR2; vBind = position;\n{ float fx = 1.0 - smoothstep(0.16, 0.27, abs(transformed.x)); transformed.x *= mix(1.0, uSlim, fx); transformed.z = (transformed.z + 0.03) * uSlimZ - 0.03; }');
+      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin;\nuniform float uPat, uGK, uHasNum, uCloth;\nuniform sampler2D uNum;\nuniform vec4 uDec;\n' +
         sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
         {
           float sk = 1.0 - vR1.x - vR1.y - vR1.z - vR1.w - vR2.x - vR2.y;
@@ -497,7 +498,7 @@
           if (vR2.x > best) { best = vR2.x; r = 5.0; }
           if (vR2.y > best) { best = vR2.y; r = 6.0; }
           vec3 base = diffuseColor.rgb;
-          float L = dot(base, vec3(0.299, 0.587, 0.114));
+          float L = uCloth > 0.5 ? 0.45 : dot(base, vec3(0.299, 0.587, 0.114));
           bool shirt = r == 1.0 || (uGK > 0.5 && r == 5.0);
           if (shirt) {
             vec3 c = uShirt;
@@ -525,11 +526,22 @@
     const H = HUM, g = new THREE.Group();
     const bones = H.bones.map((b) => { const x = new THREE.Bone(); x.name = b.name; x.position.copy(b.p); x.quaternion.copy(b.q); x.scale.copy(b.s); return x; });
     H.bones.forEach((b, i) => { if (b.parent >= 0) bones[b.parent].add(bones[i]); });
-    const mesh = new THREE.SkinnedMesh(H.geo.body, kitMat(o));
+    // κάθε παίκτης λίγο διαφορετικός: ύψος και σωματότυπος (σταθερά για τον ίδιο παίκτη)
+    let hs = 0; for (const ch of String(o.name || '') + (o.num || 0)) hs = (hs * 31 + ch.charCodeAt(0)) >>> 0;
+    const rnd = (k) => ((hs >>> k) % 1000) / 1000;
+    const hgt = 0.95 + rnd(0) * 0.1, slim = 0.84 + rnd(3) * 0.13, slimZ = 0.86 + rnd(7) * 0.12;
+    const opt = { slim, slimZ };
+    const mesh = new THREE.SkinnedMesh(H.geo.body, kitMat(o, opt));
     mesh.add(bones[0]);
-    mesh.bind(new THREE.Skeleton(bones, H.bones.map((b) => b.ibm.clone())));
+    const skel = new THREE.Skeleton(bones, H.bones.map((b) => b.ibm.clone()));
+    mesh.bind(skel);
     mesh.castShadow = true; mesh.frustumCulled = false;
-    g.add(mesh); g.scale.setScalar(H.S);
+    g.add(mesh);
+    // ρούχα: φανέλα, σορτσάκι, κάλτσες, παπούτσια πάνω από το σώμα
+    const cloth = new THREE.SkinnedMesh(H.geo.cloth, kitMat(o, Object.assign({ cloth: true }, opt)));
+    cloth.bind(skel, mesh.matrixWorld); cloth.castShadow = true; cloth.frustumCulled = false;
+    g.add(cloth);
+    g.scale.setScalar(H.S * hgt);
     const head = bones[H.idx.Head], look = o.look || {};
     const hairM = new THREE.MeshPhongMaterial({ map: H.tex.hair, color: new THREE.Color(look.hair || '#2a1d14').multiplyScalar(1.6), shininess: 20, specular: new THREE.Color('#222'), side: THREE.DoubleSide });
     const att = (k, mat) => { const x = new THREE.Mesh(H.geo[k], mat); x.castShadow = true; x.frustumCulled = false; head.add(x); return x; };
@@ -539,7 +551,7 @@
     if (look.beard) att('Hair_Beard', hairM);
     const shadow = blob(); shadow.material.opacity = 0.55;
     const root = new THREE.Group(); root.add(g); root.add(shadow);
-    return { g: root, human: true, inner: g, bones, shadow, key: manKey(o) };
+    return { g: root, human: true, inner: g, bones, shadow, key: manKey(o), hgt };
   }
 
   // κίνηση του σκελετού από τις αρθρώσεις του παιχνιδιού
@@ -563,7 +575,7 @@
     const { J, W, mix } = SC.R.rig(m, o), I = HUM.idx, B = M.bones;
     const o0 = W([0, 0, 0]), o1 = W([0, 1, 0]);
     const fwd = new THREE.Vector3(o1[0] - o0[0], 0, o1[1] - o0[1]).normalize();
-    const hipC = T3(W(mix(J.legs[0].hip, J.legs[1].hip, 0.5)));
+    const hipC = T3(W(mix(J.legs[0].hip, J.legs[1].hip, 0.5))); hipC.y *= M.hgt || 1;
     const top = T3(W(J.torsoTop));
     const up = top.clone().sub(hipC).normalize();
     const f2 = fwd.clone().addScaledVector(up, -fwd.dot(up)).normalize();
