@@ -6,6 +6,8 @@
   const { PW, PH, GH, GD, BAR, CY } = G;
   const GL = (SC.GL = { ok: false, loading: null, autoFallback: true });
   let THREE, renderer, scene, camera, cv, built = null;
+  const lights = {};
+  GL.q = (SC.settings && SC.settings.gq) || 'high';
   const mats = new Map();
   let geo = {};
   const V = (wx, wy, wz) => new THREE.Vector3(wx, wz, wy); // κόσμος (x, y, ύψος) → three (x, ύψος, y)
@@ -30,6 +32,7 @@
     if (SC.match) SC.match.say && SC.match.say('ΓΡΑΦΙΚΑ 2D', 'ΤΟ 3D ΗΤΑΝ ΑΡΓΟ ΣΕ ΑΥΤΗ ΤΗ ΣΥΣΚΕΥΗ', 2.2, '#ffd23f', true);
   };
   GL.hide = () => { if (cv) cv.style.display = 'none'; };
+  GL.setQ = (q) => { GL.q = q; if (renderer) resize(); };
 
   function init() {
     THREE = window.THREE;
@@ -43,9 +46,12 @@
     scene.background = new THREE.Color('#07080c');
     scene.fog = new THREE.Fog('#07080c', 700, 1400);
     camera = new THREE.PerspectiveCamera(30, 16 / 9, 5, 2500);
-    scene.add(new THREE.HemisphereLight(0xe8efff, 0x1d3b1f, 0.58));
-    const sun = new THREE.DirectionalLight(0xfff4e0, 0.5); sun.position.set(-120, 300, 260); scene.add(sun);
-    const back = new THREE.DirectionalLight(0xbfd2ff, 0.22); back.position.set(200, 160, -300); scene.add(back);
+    lights.hemi = new THREE.HemisphereLight(0xe8efff, 0x1d3b1f, 0.58); scene.add(lights.hemi);
+    lights.sun = new THREE.DirectionalLight(0xfff4e0, 0.5); lights.sun.position.set(-120, 300, 260); scene.add(lights.sun);
+    lights.back = new THREE.DirectionalLight(0xbfd2ff, 0.22); lights.back.position.set(200, 160, -300); scene.add(lights.back);
+    // προβολείς ως πραγματικά φώτα: δίνουν γυαλάδα στο «βρεγμένο» χορτάρι
+    lights.pts = LAMPS.map(([x, y]) => { const l = new THREE.PointLight(0xffffff, 0.3, 1000, 1); l.position.set(x, 150, y); scene.add(l); return l; });
+    initPost();
     const cyl = new THREE.CylinderGeometry(1, 1, 1, 7, 1);
     geo = {
       cyl, sph: new THREE.SphereGeometry(1, 12, 9), cap: new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -57,9 +63,70 @@
   function resize() {
     if (!renderer) return;
     const W = innerWidth, H = innerHeight, dpr = window.devicePixelRatio || 1;
-    renderer.setPixelRatio(Math.min(dpr, 1.5, 1600 / W));
+    renderer.setPixelRatio(GL.q === 'low' ? Math.min(dpr, 1) : Math.min(dpr, 1.5, 1600 / W));
     renderer.setSize(W, H, false);
     camera.aspect = W / H; camera.updateProjectionMatrix();
+    sizePost();
+  }
+
+  // ---------- θέματα «neon» γηπέδου (ένα ανά γηπεδούχο) ----------
+  const LAMPS = [[-40, -70], [PW + 40, -70], [-40, PH + 130], [PW + 40, PH + 130]];
+  const THEMES = [
+    { id: 'teal', bg: '#03090c', fog: '#071c22', grass: ['#0f3d37', '#13463f', '#0c332e'], hemi: [0x9ff0ff, 0x0c2a24, 0.5], sun: 0xbff8ff, back: 0xff4fd8, lamps: ['#7ff6ff', '#ff6be0', '#7ff6ff', '#9dffcf'], neon: ['#2ef3ff', '#ff3df2', '#ffd23f', '#5cffb0'], sky: ['#020407', '#0a2a33'], crowd: '#8fc7cc' },
+    { id: 'violet', bg: '#07040e', fog: '#1a0f33', grass: ['#262252', '#2c275e', '#201c47'], hemi: [0xd8c4ff, 0x1a1238, 0.5], sun: 0xe3d0ff, back: 0x5ce8ff, lamps: ['#d3a6ff', '#ff7ad9', '#8fe9ff', '#d3a6ff'], neon: ['#b46bff', '#ff5ccf', '#62f2ff', '#ffd23f'], sky: ['#05030b', '#2a1450'], crowd: '#a894d6' },
+    { id: 'crimson', bg: '#0b0405', fog: '#2a0b10', grass: ['#40211f', '#4a2725', '#361b1a'], hemi: [0xffc2b8, 0x2a1010, 0.5], sun: 0xffd6c6, back: 0xffb03b, lamps: ['#ff8a7a', '#ffc46b', '#ff8a7a', '#ff6b8f'], neon: ['#ff3b5c', '#ffb03b', '#ff7a2f', '#62f2ff'], sky: ['#070203', '#3a0d14'], crowd: '#d49a94' },
+    { id: 'salonicup', bg: '#05070a', fog: '#0d1712', grass: ['#1b4a22', '#215528', '#163f1c'], hemi: [0xfff1dc, 0x13261a, 0.58], sun: 0xfff2dd, back: 0xff7a2f, lamps: ['#fff1d0', '#ffb070', '#fff1d0', '#ffd23f'], neon: ['#ff7a2f', '#ffd23f', '#2ef3ff', '#ff3df2'], sky: ['#030405', '#1c1a12'], crowd: '#c9c2b4' },
+  ];
+  const themeFor = (m) => { const id = String((m.teams[0].t && m.teams[0].t.id) || ''); let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return THEMES[h % THEMES.length]; };
+  function applyTheme(th) {
+    scene.background = new THREE.Color(th.bg);
+    scene.fog = new THREE.Fog(th.fog, 420, 1500);
+    lights.hemi.color.set(th.hemi[0]); lights.hemi.groundColor.set(th.hemi[1]); lights.hemi.intensity = th.hemi[2];
+    lights.sun.color.set(th.sun); lights.sun.intensity = 0.42;
+    lights.back.color.set(th.back); lights.back.intensity = 0.38;
+    lights.pts.forEach((l, i) => l.color.set(th.lamps[i]));
+  }
+
+  // ---------- λάμψη (bloom) + τελικό «χρώμα» της εικόνας ----------
+  // Δικό μας απλό post-processing: φωτεινά σημεία → θόλωμα σε 1/4 ανάλυση → πρόσθεση στην εικόνα.
+  let post = null;
+  const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+  function initPost() {
+    try {
+      const gl2 = renderer.capabilities.isWebGL2;
+      const mk = (o) => new THREE.WebGLRenderTarget(4, 4, Object.assign({ depthBuffer: false }, o));
+      const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); q.frustumCulled = false;
+      const qs = new THREE.Scene(); qs.add(q);
+      const sm = (fs, u) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false });
+      post = {
+        rt: new THREE.WebGLRenderTarget(4, 4, { samples: gl2 ? 4 : 0 }), a: mk(), b: mk(), c: mk(), q, qs, qc: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+        bright: sm('uniform sampler2D t; uniform float th; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(th, th + 0.25, l), 1.0); }', { t: { value: null }, th: { value: 0.78 } }),
+        blur: sm('uniform sampler2D t; uniform vec2 d; varying vec2 vUv; void main(){ vec3 s = texture2D(t, vUv).rgb * 0.227; s += (texture2D(t, vUv + d * 1.385).rgb + texture2D(t, vUv - d * 1.385).rgb) * 0.316; s += (texture2D(t, vUv + d * 3.23).rgb + texture2D(t, vUv - d * 3.23).rgb) * 0.070; gl_FragColor = vec4(s, 1.0); }', { t: { value: null }, d: { value: new THREE.Vector2() } }),
+        comp: sm('uniform sampler2D t; uniform sampler2D bl; uniform sampler2D bl2; uniform float k; uniform vec3 tint; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; vec3 g = texture2D(bl, vUv).rgb * 0.6 + texture2D(bl2, vUv).rgb * 0.55; c += g * k; float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, 1.1); c = (c - 0.5) * 1.06 + 0.5; c *= mix(vec3(1.0), tint, 0.08); vec2 v = vUv - 0.5; c *= 1.0 - dot(v, v) * 0.9; gl_FragColor = vec4(c, 1.0); }', { t: { value: null }, bl: { value: null }, bl2: { value: null }, k: { value: 1.0 }, tint: { value: new THREE.Color(1, 1, 1) } }),
+      };
+    } catch (e) { post = null; }
+  }
+  function sizePost() {
+    if (!post) return;
+    const v = renderer.getDrawingBufferSize(new THREE.Vector2());
+    post.rt.setSize(v.x, v.y);
+    post.a.setSize(Math.max(2, v.x >> 2), Math.max(2, v.y >> 2)); post.b.setSize(Math.max(2, v.x >> 2), Math.max(2, v.y >> 2));
+    post.c.setSize(Math.max(2, v.x >> 3), Math.max(2, v.y >> 3));
+    post.w = v.x; post.h = v.y;
+  }
+  function pass(mat, out) { post.q.material = mat; renderer.setRenderTarget(out); renderer.render(post.qs, post.qc); }
+  function draw() {
+    if (!post || GL.q === 'low') { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
+    renderer.setRenderTarget(post.rt); renderer.render(scene, camera);
+    const P = post, wa = P.w >> 2, ha = P.h >> 2;
+    P.bright.uniforms.t.value = P.rt.texture; pass(P.bright, P.a);
+    P.blur.uniforms.t.value = P.a.texture; P.blur.uniforms.d.value.set(1 / wa, 0); pass(P.blur, P.b);
+    P.blur.uniforms.t.value = P.b.texture; P.blur.uniforms.d.value.set(0, 1 / ha); pass(P.blur, P.a);
+    // δεύτερο, πιο πλατύ θόλωμα για «φωτοστέφανο» γύρω από τους προβολείς
+    P.blur.uniforms.t.value = P.a.texture; P.blur.uniforms.d.value.set(2.5 / wa, 0); pass(P.blur, P.b);
+    P.blur.uniforms.t.value = P.b.texture; P.blur.uniforms.d.value.set(0, 2.5 / ha); pass(P.blur, P.c);
+    P.comp.uniforms.t.value = P.rt.texture; P.comp.uniforms.bl.value = P.a.texture; P.comp.uniforms.bl2.value = P.c.texture;
+    pass(P.comp, null);
   }
 
   const mat = (c, o = {}) => {
@@ -72,13 +139,13 @@
 
   // ---------- γήπεδο ----------
   const MX0 = -60, MX1 = PW + 60, MY0 = -22, MY1 = PH + 40, PX = 3;
-  function pitchTexture() {
+  function pitchTexture(th) {
     const c = canvas((MX1 - MX0) * PX, (MY1 - MY0) * PX), x = c.getContext('2d');
     const T = (wx, wy) => [(wx - MX0) * PX, (wy - MY0) * PX];
-    x.fillStyle = '#25802f'; x.fillRect(0, 0, c.width, c.height);
+    x.fillStyle = th.grass[2]; x.fillRect(0, 0, c.width, c.height);
     for (let x0 = -35, i = 0; x0 < PW + 35; x0 += 35, i++) {
       const a = T(Math.max(x0, -34), -16), b = T(Math.min(x0 + 35, PW + 34), PH + 60);
-      x.fillStyle = i % 2 ? '#2c8f37' : '#319c3c'; x.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+      x.fillStyle = th.grass[i % 2]; x.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
     }
     // λεπτός «θόρυβος» στο χορτάρι
     for (let i = 0; i < 9000; i++) { x.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)'; x.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2); }
@@ -245,35 +312,157 @@
     return mm;
   }
 
+  // ---------- «neon» στάδιο: διαζώματα, φωτεινές λωρίδες, γιγαντοοθόνες, ουρανός πόλης ----------
+  let _fade = null;
+  function fadeTex() {
+    if (_fade) return _fade;
+    const c = canvas(4, 64), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 64);
+    g.addColorStop(0, '#000'); g.addColorStop(1, '#fff'); x.fillStyle = g; x.fillRect(0, 0, 4, 64);
+    return (_fade = tex(c));
+  }
+  function glowTex(col) {
+    const c = canvas(128, 128), x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 2, 64, 64, 63);
+    g.addColorStop(0, '#fff'); g.addColorStop(0.15, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128); return tex(c);
+  }
+  // φωτεινή λωρίδα με κείμενο που κυλάει (ανάμεσα στα διαζώματα)
+  function ribbonTex(th, words) {
+    const c = canvas(2048, 64), x = c.getContext('2d');
+    x.fillStyle = '#05060a'; x.fillRect(0, 0, 2048, 64);
+    x.font = '34px "Press Start 2P", monospace'; x.textBaseline = 'middle';
+    let px = 10, i = 0;
+    while (px < 2048) { const w = words[i % words.length], col = th.neon[i % th.neon.length]; x.fillStyle = col; x.shadowColor = col; x.shadowBlur = 14; x.fillText(w, px, 34); px += x.measureText(w).width + 70; i++; }
+    const t = tex(c); t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1); return t;
+  }
+  function skyTex(th) {
+    const c = canvas(2048, 512), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0, th.sky[0]); g.addColorStop(0.75, th.sky[1]); g.addColorStop(1, th.sky[0]);
+    x.fillStyle = g; x.fillRect(0, 0, 2048, 512);
+    // σιλουέτες κτιρίων με φωτισμένα παράθυρα
+    let bx = 0;
+    while (bx < 2048) {
+      const w = 40 + Math.random() * 90, h = 120 + Math.random() * 300;
+      x.fillStyle = '#04050a'; x.fillRect(bx, 512 - h, w, h);
+      for (let wy = 512 - h + 8; wy < 500; wy += 12) for (let wx = bx + 6; wx < bx + w - 6; wx += 10) if (Math.random() < 0.28) { x.fillStyle = Math.random() < 0.7 ? 'rgba(255,220,160,0.55)' : th.neon[(Math.random() * th.neon.length) | 0]; x.fillRect(wx, wy, 4, 5); }
+      if (Math.random() < 0.25) { const col = th.neon[(Math.random() * th.neon.length) | 0]; x.fillStyle = col; x.shadowColor = col; x.shadowBlur = 20; x.fillRect(bx + 4, 512 - h - 6, w - 8, 4); x.shadowBlur = 0; }
+      bx += w + 4 + Math.random() * 20;
+    }
+    const t = tex(c); t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1); return t;
+  }
+  function screenTex() { const c = canvas(512, 256); return { c, t: tex(c), key: '' }; }
+  function drawScreen(m, S, th) {
+    const a = m.teams[0], b = m.teams[1], min = m.minute ? m.minute() : 0;
+    const key = a.score + ':' + b.score + ':' + min + ':' + (m.state === 'goal' ? Math.floor(m.t * 4) % 2 : 0);
+    if (S.key === key) return; S.key = key;
+    const x = S.c.getContext('2d');
+    x.fillStyle = '#05060b'; x.fillRect(0, 0, 512, 256);
+    x.strokeStyle = th.neon[0]; x.lineWidth = 6; x.strokeRect(6, 6, 500, 244);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    if (m.state === 'goal' && Math.floor(m.t * 4) % 2) { x.fillStyle = th.neon[2]; x.font = '72px "Press Start 2P", monospace'; x.fillText('ΓΚΟΛ!', 256, 128); }
+    else {
+      const ab = (T) => SC.up(T.t.name).replace(/[^A-ZΑ-Ω0-9]/g, '').slice(0, 3);
+      x.font = '30px "Press Start 2P", monospace'; x.fillStyle = a.kit.shirt; x.fillText(ab(a), 110, 92); x.fillStyle = b.kit.shirt === '#0B0B0E' ? '#fff' : b.kit.shirt; x.fillText(ab(b), 402, 92);
+      x.fillStyle = '#fff'; x.font = '64px "Press Start 2P", monospace'; x.fillText(a.score + '-' + b.score, 256, 96);
+      x.fillStyle = th.neon[1]; x.font = '26px "Press Start 2P", monospace'; x.fillText(min + "'", 256, 180);
+      x.fillStyle = th.neon[0]; x.font = '16px "Press Start 2P", monospace'; x.fillText('SALONICUP ARCADE', 256, 226);
+    }
+    S.t.needsUpdate = true;
+  }
+  function buildNeon(root, m, th) {
+    const add = (o) => (root.add(o), o);
+    const basic = (o) => new THREE.MeshBasicMaterial(o);
+    // ουρανός/πόλη πίσω από το γήπεδο
+    const sky = add(new THREE.Mesh(new THREE.CylinderGeometry(900, 900, 520, 40, 1, true, Math.PI * 0.55, Math.PI * 0.9), basic({ map: skyTex(th), side: THREE.BackSide, fog: false })));
+    sky.position.set(PW / 2, 200, PH / 2);
+    // πάνω διάζωμα κερκίδας + στέγαστρο με φωτεινή άκρη
+    const crowd2 = tex(SC.crowdTile(m.teams[0].kit, m.teams[1].kit), [14, 3]);
+    const up = add(new THREE.Mesh(geo.plane, basic({ map: crowd2, color: 0x8a8a8a })));
+    up.scale.set(PW + 520, 70, 1); up.position.set(PW / 2, 92, -112); up.rotation.x = -0.72;
+    const rib = ribbonTex(th, ['SALONICUP', 'ARCADE', 'ΘΕΣΣΑΛΟΝΙΚΗ', '8X8', SC.up(m.leagueName || 'LEAGUE'), SC.up(m.teams[0].t.name), SC.up(m.teams[1].t.name)]);
+    const ribbon = add(new THREE.Mesh(geo.plane, basic({ map: rib })));
+    ribbon.scale.set(PW + 520, 7, 1); ribbon.position.set(PW / 2, 63, -79); ribbon.rotation.x = -0.25;
+    const ribbon2 = add(new THREE.Mesh(geo.plane, basic({ map: rib, color: 0xbbbbbb })));
+    ribbon2.scale.set(PW + 520, 5, 1); ribbon2.position.set(PW / 2, 6.5, -21); ribbon2.rotation.x = -0.4;
+    const roof = add(new THREE.Mesh(geo.plane, new THREE.MeshLambertMaterial({ color: '#0d0e14', side: THREE.DoubleSide })));
+    roof.scale.set(PW + 540, 60, 1); roof.position.set(PW / 2, 128, -128); roof.rotation.x = Math.PI / 2 - 0.2;
+    const edge = add(new THREE.Mesh(geo.plane, basic({ color: th.neon[0] })));
+    edge.scale.set(PW + 540, 1.6, 1); edge.position.set(PW / 2, 122, -99);
+    // σειρές προβολέων κάτω από το στέγαστρο
+    const lampMat = basic({ color: 0xffffff });
+    for (let i = 0; i < 14; i++) { const l = add(new THREE.Mesh(geo.plane, lampMat)); l.scale.set(14, 4, 1); l.position.set(-200 + i * ((PW + 400) / 13), 118, -96); }
+    // γιγαντοοθόνες
+    const S = screenTex(); drawScreen(m, S, th);
+    [[-90, 1], [PW + 90, -1]].forEach(([x, d]) => {
+      const sc = add(new THREE.Mesh(geo.plane, basic({ map: S.t }))); sc.scale.set(64, 32, 1); sc.position.set(x, 150, -90); sc.rotation.y = d * 0.25;
+      const fr = add(new THREE.Mesh(geo.plane, basic({ color: '#05060a' }))); fr.scale.set(68, 36, 1); fr.position.set(x - d * 0.3, 150, -90.6); fr.rotation.y = d * 0.25;
+    });
+    // κερκίδες πίσω από τις εστίες + φωτεινές λωρίδες
+    const tileT = tex(SC.crowdTile(m.teams[0].kit, m.teams[1].kit), [8, 4]);
+    [[-34, -1], [PW + 34, 1]].forEach(([ex, d]) => {
+      const e = add(new THREE.Mesh(geo.plane, basic({ map: tileT, color: 0xb0b0b0, side: THREE.DoubleSide })));
+      e.scale.set(PH + 120, 100, 1); e.rotation.y = d > 0 ? -Math.PI / 2 : Math.PI / 2; e.rotateX(-0.6); e.position.set(ex + d * 66, 40, PH / 2);
+      const r = add(new THREE.Mesh(geo.plane, basic({ map: rib, side: THREE.DoubleSide }))); r.scale.set(PH + 120, 5, 1); r.rotation.y = d > 0 ? -Math.PI / 2 : Math.PI / 2; r.position.set(ex + d * 26, 4, PH / 2);
+    });
+    // πύργοι προβολέων με «φωτοστέφανο»
+    const glows = [];
+    LAMPS.forEach(([x, y], i) => {
+      const pole = add(new THREE.Mesh(geo.cyl, mat('#1c1d24'))); seg(pole, [x, y, 0], [x, y, 150], 1.4);
+      const panel = add(new THREE.Mesh(geo.plane, basic({ color: 0xffffff }))); panel.scale.set(22, 10, 1); panel.position.set(x, 156, y); panel.lookAt(PW / 2, 0, PH / 2);
+      const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(th.lamps[i]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.85 }));
+      g.scale.set(120, 120, 1); g.position.set(x, 156, y); add(g); glows.push(g);
+      // λάμψη/αντανάκλαση του προβολέα στο βρεγμένο χορτάρι
+      const sm = new THREE.Mesh(geo.plane, basic({ map: glowTex(th.lamps[i]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.14 }));
+      sm.rotation.x = -Math.PI / 2; sm.scale.set(110, 260, 1);
+      sm.position.set(x + (PW / 2 - x) * 0.25, 0.06, y + (PH / 2 - y) * 0.35); sm.renderOrder = 1; add(sm);
+    });
+    // λεπτή «ομίχλη» φωτός πάνω από το γήπεδο
+    const haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(th.fog), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.35 }));
+    haze.scale.set(900, 260, 1); haze.position.set(PW / 2, 60, -40); add(haze);
+    // neon γραμμές κατά μήκος της κερκίδας και «δέσμες» φωτός από το στέγαστρο
+    [[0.33, 0], [0.7, 1]].forEach(([k, ci]) => {
+      const l = add(new THREE.Mesh(geo.plane, basic({ color: th.neon[ci] })));
+      l.scale.set(PW + 500, 0.9, 1); l.position.set(PW / 2, 5 + 56 * k + 1, -20 - 56 * k - 0.6); l.rotation.x = -0.62;
+    });
+    const beamC = canvas(32, 256), bx = beamC.getContext('2d'), bg = bx.createLinearGradient(0, 0, 0, 256);
+    bg.addColorStop(0, 'rgba(255,255,255,0.9)'); bg.addColorStop(1, 'rgba(255,255,255,0)'); bx.fillStyle = bg; bx.fillRect(0, 0, 32, 256);
+    const beamT = tex(beamC);
+    for (let i = 0; i < 7; i++) {
+      const bm = add(new THREE.Mesh(geo.plane, basic({ map: beamT, color: th.neon[i % 2 ? 1 : 0], transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+      bm.scale.set(18, 140, 1); bm.position.set(-60 + i * ((PW + 120) / 6), 60, -60); bm.rotation.z = (i - 3) * 0.08;
+    }
+    return { rib, sky, S, glows };
+  }
+  function animNeon(m) {
+    const N = built.N; if (!N) return;
+    N.rib.offset.x = (m.t * 0.03) % 1;
+    drawScreen(m, N.S, built.th);
+    const pulse = m.state === 'goal' ? 1 + Math.sin(m.t * 14) * 0.25 : 1;
+    N.glows.forEach((g, i) => { g.material.opacity = 0.75 * pulse + Math.sin(m.t * 1.7 + i) * 0.05; });
+    if (post) post.comp.uniforms.k.value = m.state === 'goal' ? 1.35 : 1.0;
+  }
+
   // ---------- στήσιμο σκηνής για κάθε αγώνα ----------
   function build(m) {
     if (built) { scene.remove(built.root); built.root.traverse((o) => { if (o.material && o.material.map && o.material.map !== blobTex) o.material.map.dispose(); }); }
     const root = new THREE.Group();
-    // έδαφος
-    const pitch = new THREE.Mesh(geo.plane, new THREE.MeshLambertMaterial({ map: pitchTexture() }));
+    const th = themeFor(m); applyTheme(th);
+    // έδαφος: «βρεγμένο» χορτάρι που γυαλίζει κάτω από τους προβολείς
+    const pitch = new THREE.Mesh(geo.plane, new THREE.MeshPhongMaterial({ map: pitchTexture(th), specular: new THREE.Color('#2a2e33'), shininess: 26 }));
     pitch.rotation.x = -Math.PI / 2; pitch.scale.set(MX1 - MX0, MY1 - MY0, 1); pitch.position.set((MX0 + MX1) / 2, 0, (MY0 + MY1) / 2);
     root.add(pitch);
-    const out = new THREE.Mesh(geo.plane, mat('#1a5a22')); out.rotation.x = -Math.PI / 2; out.scale.set(2400, 1600, 1); out.position.set(PW / 2, -0.2, PH / 2); root.add(out);
+    const out = new THREE.Mesh(geo.plane, new THREE.MeshPhongMaterial({ color: th.grass[2], specular: new THREE.Color('#222'), shininess: 16 })); out.rotation.x = -Math.PI / 2; out.scale.set(2400, 1600, 1); out.position.set(PW / 2, -0.2, PH / 2); root.add(out);
+    const N = buildNeon(root, m, th);
     // LED
     const B = boardsTexture();
     const bm = new THREE.Mesh(geo.plane, new THREE.MeshBasicMaterial({ map: B.t }));
     bm.scale.set(PW + 80, 4.4, 1); bm.position.set(PW / 2, 2.2, -16); root.add(bm);
-    // κερκίδα απέναντι (κεκλιμένη) + στέγαστρο
+    // αντανάκλαση των LED στο βρεγμένο χορτάρι
+    const bref = new THREE.Mesh(geo.plane, new THREE.MeshBasicMaterial({ map: B.t, alphaMap: fadeTex(), transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false }));
+    bref.rotation.x = -Math.PI / 2; bref.scale.set(PW + 80, 14, 1); bref.position.set(PW / 2, 0.08, -8.5); bref.renderOrder = 1; root.add(bref);
+    // κερκίδα απέναντι (κάτω διάζωμα)
     const crowd = crowdTextures(m);
-    const st = new THREE.Mesh(geo.plane, new THREE.MeshBasicMaterial({ map: crowd[0] }));
-    st.scale.set(PW + 500, 95, 1); st.position.set(PW / 2, 5 + 33, -20 - 33); st.rotation.x = -0.62; root.add(st);
-    const roof = new THREE.Mesh(geo.plane, mat('#15161d', { side: THREE.DoubleSide })); roof.scale.set(PW + 520, 40, 1); roof.position.set(PW / 2, 78, -78); roof.rotation.x = Math.PI / 2 - 0.25; root.add(roof);
-    // κερκίδες πίσω από τις εστίες
-    const tileT = tex(SC.crowdTile(m.teams[0].kit, m.teams[1].kit), [8, 4]);
-    [[-34, -1], [PW + 34, 1]].forEach(([ex, d]) => {
-      const e = new THREE.Mesh(geo.plane, new THREE.MeshBasicMaterial({ map: tileT, color: 0xbbbbbb, side: THREE.DoubleSide }));
-      e.scale.set(PH + 80, 90, 1); e.rotation.y = d > 0 ? -Math.PI / 2 : Math.PI / 2; e.rotateX(-0.6); e.position.set(ex + d * 62, 36, PH / 2); root.add(e);
-    });
-    // προβολείς
-    [[-40, -60], [PW + 40, -60], [-40, PH + 120], [PW + 40, PH + 120]].forEach(([x, y]) => {
-      const pole = new THREE.Mesh(geo.cyl, mat('#2a2c35')); seg(pole, [x, y, 0], [x, y, 150], 1.4); root.add(pole);
-      const lamp = new THREE.Mesh(geo.plane, new THREE.MeshBasicMaterial({ color: 0xfff6d8 })); lamp.scale.set(16, 8, 1); lamp.position.set(x, 154, y); root.add(lamp);
-    });
+    const st = new THREE.Mesh(geo.plane, new THREE.MeshBasicMaterial({ map: crowd[0], color: new THREE.Color(th.crowd) }));
+    st.scale.set(PW + 500, 80, 1); st.position.set(PW / 2, 5 + 28, -20 - 28); st.rotation.x = -0.62; root.add(st);
     // σημαίες κόρνερ
     [[0, 0], [PW, 0], [0, PH], [PW, PH]].forEach(([x, y]) => {
       const p = new THREE.Mesh(geo.cyl, mat('#f2f2f2')); seg(p, [x, y, 0], [x, y, 9], 0.25); root.add(p);
@@ -297,15 +486,16 @@
     const parts = new THREE.Points(pg, new THREE.PointsMaterial({ size: 1.6, vertexColors: true }));
     parts.frustumCulled = false; root.add(parts);
     scene.add(root);
-    built = { uid: m.uid, root, B, crowd, st, men, ring, ball, bshadow, nets, parts, NP, look: new Map() };
+    built = { uid: m.uid, root, B, crowd, st, men, ring, ball, bshadow, nets, parts, NP, look: new Map(), th, N };
   }
 
   // ---------- κάμερα: ίδια λογική με την τηλεοπτική του 2D (R.cam) ----------
   const tgt = { x: 0, v: null };
   function updCamera(m, vw, vh) {
     const rc = SC.R.cam, portrait = vw < vh;
-    const width = (portrait ? 112 : 220) / (rc.zoom || 1);
-    const elev = portrait ? 0.56 : 0.5;
+    // τηλεοπτικό πλάνο: λίγο πιο χαμηλά και πιο ανοιχτά, ώστε να φαίνεται και το στάδιο
+    const width = (portrait ? 120 : 250) / (rc.zoom || 1);
+    const elev = portrait ? 0.5 : 0.38;
     // σε κάθετη οθόνη η κάμερα ακολουθεί και το βάθος (y) της μπάλας
     const want = PH / 2 + (m.ball.y - PH / 2) * (portrait ? 0.55 : 0.22);
     tgt.v = tgt.v == null ? want : tgt.v + (want - tgt.v) * 0.05;
@@ -315,7 +505,7 @@
     const sh = m.shake ? [SC.rand(-1, 1) * m.shake * 0.5, SC.rand(-1, 1) * m.shake * 0.5] : [0, 0];
     const x = rc.x + sh[0];
     camera.position.set(x, Math.sin(elev) * D + sh[1], tz + Math.cos(elev) * D);
-    camera.lookAt(x, 0, tz - 6);
+    camera.lookAt(x, 0, tz - (portrait ? 14 : 34));
   }
 
   GL.render = (m, vw, vh) => {
@@ -327,7 +517,14 @@
     if (GL.autoFallback && !m.demo) {
       const f = GL._pf || (GL._pf = { last: now, n: 0, sum: 0, t0: now });
       const dt = now - f.last; f.last = now;
-      if (now - f.t0 > 3000 && dt < 500) { f.sum += dt; f.n++; if (f.n >= 150) { if (f.sum / f.n > 48) { GL.fail('slow'); return false; } f.n = 0; f.sum = 0; } }
+      if (now - f.t0 > 3000 && dt < 500) {
+        f.sum += dt; f.n++;
+        if (f.n >= 150) {
+          const avg = f.sum / f.n; f.n = 0; f.sum = 0;
+          if (avg > 34 && GL.q !== 'low') { GL.q = 'low'; resize(); }      // πρώτα χαμηλότερη ποιότητα
+          else if (avg > 48) { GL.fail('slow'); return false; }         // μετά 2D
+        }
+      }
     }
     drawBoards(m, built.B);
     // κερκίδα: ίδια καρέ με το 2D ανάλογα με τη διάθεση
@@ -356,7 +553,8 @@
     }
     pa.position.needsUpdate = true; pa.color.needsUpdate = true;
     updCamera(m, vw, vh);
-    renderer.render(scene, camera);
+    animNeon(m);
+    draw();
     return true;
   };
 

@@ -500,14 +500,16 @@
       <div class="panel set"><h4>ΔΙΑΡΚΕΙΑ ΗΜΙΧΡΟΝΟΥ (ΠΡΑΓΜΑΤΙΚΟΣ ΧΡΟΝΟΣ)</h4><div class="tabs">${opt('half', 90, '1.5 ΛΕΠΤΟ')}${opt('half', 120, '2 ΛΕΠΤΑ')}${opt('half', 180, '3 ΛΕΠΤΑ')}${opt('half', 240, '4 ΛΕΠΤΑ')}</div>
       <h4>ΧΕΙΡΙΣΜΟΣ</h4><div class="tabs">${opt('ctrl', 'simple', 'ΑΠΛΟΣ (2 ΚΟΥΜΠΙΑ)')}${opt('ctrl', 'full', 'ΠΛΗΡΗΣ (4 ΚΟΥΜΠΙΑ)')}</div>
       <p class="note" style="text-align:left;margin:0">Απλός: ΠΑΣΑ (κράτημα = κάθετη) και ΣΟΥΤ στην επίθεση, ΚΛΕΨΙΜΟ (κράτημα = πίεση) και ΤΑΚΛΙΝ στην άμυνα.</p>
-      <h4>ΓΡΑΦΙΚΑ</h4><div class="tabs">${opt('gfx', '2d', '2D ΚΛΑΣΙΚΑ')}${opt('gfx', '3d', '3D (BETA)')}</div>
+      <h4>ΓΡΑΦΙΚΑ</h4><div class="tabs">${opt('gfx', '2d', '2D ΚΛΑΣΙΚΑ')}${opt('gfx', '3d', '3D NEON')}</div>
+      ${S.gfx === '3d' ? `<h4>ΠΟΙΟΤΗΤΑ 3D</h4><div class="tabs">${opt('gq', 'high', 'ΥΨΗΛΗ')}${opt('gq', 'low', 'ΧΑΜΗΛΗ')}</div>` : ''}
       <h4>ΑΥΤΟΜΑΤΟ ΣΠΡΙΝΤ (JOYSTICK ΤΕΡΜΑ ΣΤΗΝ ΑΚΡΗ)</h4><div class="tabs">${opt('autoSprint', true, 'ΝΑΙ')}${opt('autoSprint', false, 'ΟΧΙ')}</div>
       <h4>ΔΥΣΚΟΛΙΑ</h4><div class="tabs">${opt('diff', 0, 'ΕΥΚΟΛΟ')}${opt('diff', 1, 'ΚΑΝΟΝΙΚΟ')}${opt('diff', 2, 'ΔΥΣΚΟΛΟ')}</div>
       <h4>ΗΧΟΣ</h4><div class="tabs">${opt('sound', true, 'ΝΑΙ')}${opt('sound', false, 'ΟΧΙ')}</div>
       <h4>ΠΛΗΡΗΣ ΟΘΟΝΗ</h4><div class="tabs">${opt('full', true, 'ΝΑΙ')}${opt('full', false, 'ΟΧΙ')}</div></div>`, (a) => {
       if (a === 'back') return UI.home();
       const [k, v] = a.split(':');
-      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' ? v === 'true' : k === 'ctrl' || k === 'gfx' ? v : +v;
+      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' ? v === 'true' : k === 'ctrl' || k === 'gfx' || k === 'gq' ? v : +v;
+      if (k === 'gq' && SC.GL) SC.GL.setQ(v);
       if (k === 'gfx' && v === '3d' && SC.GL) SC.GL.enable();
       SC.saveSettings();
       if (k === 'full') S.full ? SC.fullscreen() : SC.exitFullscreen();
