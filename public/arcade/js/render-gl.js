@@ -32,7 +32,7 @@
     if (SC.match) SC.match.say && SC.match.say('ΓΡΑΦΙΚΑ 2D', 'ΤΟ 3D ΗΤΑΝ ΑΡΓΟ ΣΕ ΑΥΤΗ ΤΗ ΣΥΣΚΕΥΗ', 2.2, '#ffd23f', true);
   };
   GL.hide = () => { if (cv) cv.style.display = 'none'; };
-  GL.setQ = (q) => { GL.q = q; if (renderer) resize(); };
+  GL.setQ = (q) => { GL.q = q; if (renderer) { lights.sun.castShadow = q !== 'low'; resize(); } };
 
   function init() {
     THREE = window.THREE;
@@ -42,12 +42,17 @@
     game.parentNode.insertBefore(cv, game);
     renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: (window.devicePixelRatio || 1) < 2, powerPreference: 'high-performance' });
     cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); GL.fail('lost'); });
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     scene = new THREE.Scene();
     scene.background = new THREE.Color('#07080c');
     scene.fog = new THREE.Fog('#07080c', 700, 1400);
     camera = new THREE.PerspectiveCamera(30, 16 / 9, 5, 2500);
     lights.hemi = new THREE.HemisphereLight(0xe8efff, 0x1d3b1f, 0.58); scene.add(lights.hemi);
-    lights.sun = new THREE.DirectionalLight(0xfff4e0, 0.5); lights.sun.position.set(-120, 300, 260); scene.add(lights.sun);
+    lights.sun = new THREE.DirectionalLight(0xfff4e0, 0.5); lights.sun.position.set(-120, 300, 260); scene.add(lights.sun); scene.add(lights.sun.target);
+    // πραγματικές σκιές των παικτών (μόνο σε υψηλή ποιότητα)
+    const sc = lights.sun.shadow; sc.mapSize.set(1024, 1024); sc.bias = -0.0008; sc.normalBias = 0.4;
+    Object.assign(sc.camera, { left: -150, right: 150, top: 110, bottom: -110, near: 10, far: 700 }); sc.camera.updateProjectionMatrix();
+    lights.sun.castShadow = GL.q !== 'low';
     lights.back = new THREE.DirectionalLight(0xbfd2ff, 0.22); lights.back.position.set(200, 160, -300); scene.add(lights.back);
     // προβολείς ως πραγματικά φώτα: δίνουν γυαλάδα στο «βρεγμένο» χορτάρι
     lights.pts = LAMPS.map(([x, y]) => { const l = new THREE.PointLight(0xffffff, 0.3, 1000, 1); l.position.set(x, 150, y); scene.add(l); return l; });
@@ -100,7 +105,7 @@
       const sm = (fs, u) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false });
       post = {
         rt: new THREE.WebGLRenderTarget(4, 4, { samples: gl2 ? 4 : 0 }), a: mk(), b: mk(), c: mk(), q, qs, qc: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
-        bright: sm('uniform sampler2D t; uniform float th; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(th, th + 0.25, l), 1.0); }', { t: { value: null }, th: { value: 0.78 } }),
+        bright: sm('uniform sampler2D t; uniform float th; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(th, th + 0.25, l), 1.0); }', { t: { value: null }, th: { value: 0.86 } }),
         blur: sm('uniform sampler2D t; uniform vec2 d; varying vec2 vUv; void main(){ vec3 s = texture2D(t, vUv).rgb * 0.227; s += (texture2D(t, vUv + d * 1.385).rgb + texture2D(t, vUv - d * 1.385).rgb) * 0.316; s += (texture2D(t, vUv + d * 3.23).rgb + texture2D(t, vUv - d * 3.23).rgb) * 0.070; gl_FragColor = vec4(s, 1.0); }', { t: { value: null }, d: { value: new THREE.Vector2() } }),
         comp: sm('uniform sampler2D t; uniform sampler2D bl; uniform sampler2D bl2; uniform float k; uniform vec3 tint; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; vec3 g = texture2D(bl, vUv).rgb * 0.6 + texture2D(bl2, vUv).rgb * 0.55; c += g * k; float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, 1.1); c = (c - 0.5) * 1.06 + 0.5; c *= mix(vec3(1.0), tint, 0.08); vec2 v = vUv - 0.5; c *= 1.0 - dot(v, v) * 0.9; gl_FragColor = vec4(c, 1.0); }', { t: { value: null }, bl: { value: null }, bl2: { value: null }, k: { value: 1.0 }, tint: { value: new THREE.Color(1, 1, 1) } }),
       };
@@ -248,67 +253,169 @@
   }
 
   // ---------- παίκτης ----------
-  function man(o) {
-    const g = new THREE.Group(), kit = o.kit, look = o.look || {};
-    const sleeve = kit.gk ? kit.shirt : kit.second !== kit.shirt ? kit.second : SC.shade(kit.shirt, -0.3);
-    const parts = {
-      legs: [0, 1].map(() => ({ thigh: kit.shorts, skin: look.skin, sock: kit.socks, boot: look.boots || '#111' })).map((c) => ({ thigh: new THREE.Mesh(geo.cyl, mat(c.thigh)), knee: new THREE.Mesh(geo.cyl, mat(c.skin)), shin: new THREE.Mesh(geo.cyl, mat(c.sock)), boot: new THREE.Mesh(geo.cyl, mat(c.boot)) })),
-      arms: [0, 1].map(() => ({ up: new THREE.Mesh(geo.cyl, mat(kit.shirt)), cuff: new THREE.Mesh(geo.cyl, mat(sleeve)), fore: new THREE.Mesh(geo.cyl, mat(kit.gk ? kit.shirt : look.skin)), hand: new THREE.Mesh(geo.sph, mat(kit.gk ? '#f2f2f2' : look.skin)) })),
-      torso: new THREE.Mesh(geo.torso, mat(kit.shirt)), shorts: new THREE.Mesh(geo.torso, mat(kit.shorts)),
-      neck: new THREE.Mesh(geo.cyl, mat(look.skin || '#e3b08a')), head: new THREE.Mesh(geo.sph, mat(look.skin || '#e3b08a')), hair: new THREE.Mesh(geo.cap, mat(look.hair || '#222')),
-      shadow: blob(),
-    };
-    parts.legs.forEach((l) => Object.values(l).forEach((x) => g.add(x)));
-    parts.arms.forEach((l) => Object.values(l).forEach((x) => g.add(x)));
-    ['torso', 'shorts', 'neck', 'head', 'hair'].forEach((k) => g.add(parts[k]));
-    g.add(parts.shadow);
-    if (look.style === 0 && !kit.gk) parts.hair.visible = look.hair !== look.skin;
-    return { g, parts };
+  // ---------- παίκτης 3D: σώμα με καμπύλες, φανέλα με νούμερο, πρόσωπο, μαλλιά ----------
+  const texCache = new Map();
+  const lathe = (pts, seg = 12) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+  function bodyGeo() {
+    if (geo.torsoL) return;
+    geo.torsoL = lathe([[0.84, -0.5], [0.82, -0.28], [0.88, -0.05], [0.97, 0.18], [1.0, 0.33], [0.9, 0.45], [0.62, 0.52], [0.36, 0.55]], 18);
+    geo.shortsL = lathe([[0.98, -0.5], [0.95, -0.1], [0.88, 0.5]], 16);
+    geo.thighL = lathe([[0.74, -0.5], [0.9, -0.15], [1.0, 0.25], [0.97, 0.5]], 12);   // γόνατο (κάτω) → ισχίο (πάνω)
+    geo.calfL = lathe([[0.58, -0.5], [0.66, -0.2], [0.98, 0.18], [0.92, 0.38], [0.78, 0.5]], 12); // αστράγαλος → γόνατο
+    geo.armL = lathe([[0.74, -0.5], [0.88, 0.0], [1.0, 0.35], [0.92, 0.5]], 10);
+    geo.foreL = lathe([[0.62, -0.5], [0.82, 0.1], [0.9, 0.5]], 10);
+    geo.head = new THREE.SphereGeometry(1, 16, 12);
+    geo.capH = new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    geo.joint = new THREE.SphereGeometry(1, 8, 6);
+    geo.box = new THREE.BoxGeometry(1, 1, 1);
   }
-  function pose(m, o, M) {
-    const { J, W, mix } = SC.R.rig(m, o), P = M.parts;
+  // φανέλα: χρώματα/σχέδιο ομάδας, γιακάς, σήμα στο στήθος, νούμερο στην πλάτη (u = 0.5)
+  function shirtTex(kit, num) {
+    const k = 'sh' + kit.shirt + kit.second + kit.pat + kit.gk + num;
+    if (texCache.has(k)) return texCache.get(k);
+    const c = canvas(256, 128), x = c.getContext('2d');
+    x.fillStyle = kit.shirt; x.fillRect(0, 0, 256, 128);
+    const sec = kit.second && kit.second !== '#111318' ? kit.second : SC.shade(kit.shirt, -0.35);
+    if (!kit.gk && kit.pat === 'stripes') { x.fillStyle = sec; for (let i = 0; i < 256; i += 32) x.fillRect(i + 8, 0, 14, 128); }
+    else if (!kit.gk && kit.pat === 'hoops') { x.fillStyle = sec; for (let i = 6; i < 128; i += 26) x.fillRect(0, i, 256, 11); }
+    else if (!kit.gk && kit.pat === 'halves') { x.fillStyle = sec; x.fillRect(0, 0, 64, 128); x.fillRect(192, 0, 64, 128); }
+    else if (!kit.gk && kit.pat === 'sash') { x.fillStyle = sec; x.beginPath(); x.moveTo(0, 0); x.lineTo(40, 0); x.lineTo(90, 128); x.lineTo(50, 128); x.fill(); }
+    // ελαφριά σκίαση υφάσματος
+    const g = x.createLinearGradient(0, 0, 0, 128); g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(0.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.22)');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 128);
+    x.fillStyle = sec; x.fillRect(0, 0, 256, 7); // γιακάς
+    const light = SC.lum(kit.shirt) > 0.55;
+    const ink = light ? '#15161c' : '#ffffff';
+    if (num != null) {
+      x.font = '700 46px "Roboto Condensed", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.lineWidth = 5; x.strokeStyle = light ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.45)'; x.strokeText(String(num), 128, 62);
+      x.fillStyle = ink; x.fillText(String(num), 128, 62);
+      x.font = '700 16px "Roboto Condensed", sans-serif'; x.fillText(String(num), 22, 44);
+    }
+    x.fillStyle = light ? '#15161c' : '#ffd23f'; x.beginPath(); x.arc(232, 40, 6, 0, 7); x.fill(); // σήμα
+    const t = tex(c); texCache.set(k, t); return t;
+  }
+  // πρόσωπο σε υφή σφαίρας: μπροστά = u 0.25
+  function faceTex(look) {
+    const k = 'fc' + look.skin + look.hair + look.style + look.beard;
+    if (texCache.has(k)) return texCache.get(k);
+    const c = canvas(256, 128), x = c.getContext('2d');
+    x.fillStyle = look.skin; x.fillRect(0, 0, 256, 128);
+    const cx = 64, hair = look.hair;
+    // μαλλιά στο πάνω/πίσω μέρος (ανάλογα με το στυλ)
+    const bald = look.style === 1;
+    x.fillStyle = hair;
+    if (!bald) { x.fillRect(0, 0, 256, 34); x.beginPath(); x.ellipse(192, 34, 70, 34, 0, 0, Math.PI); x.fill(); x.fillRect(0, 0, 24, 58); x.fillRect(104, 0, 24, 58); }
+    else { x.globalAlpha = 0.35; x.fillRect(0, 0, 256, 30); x.globalAlpha = 1; }
+    // φρύδια, μάτια, μύτη, στόμα
+    x.fillStyle = SC.shade(hair, -0.2);
+    x.fillRect(cx - 24, 50, 15, 4); x.fillRect(cx + 9, 50, 15, 4);
+    x.fillStyle = '#ffffff'; x.fillRect(cx - 22, 57, 11, 7); x.fillRect(cx + 11, 57, 11, 7);
+    x.fillStyle = '#1b1410'; x.fillRect(cx - 18, 57, 6, 7); x.fillRect(cx + 13, 57, 6, 7);
+    x.fillStyle = SC.shade(look.skin, -0.22); x.fillRect(cx - 3, 62, 6, 14);
+    x.fillStyle = SC.shade(look.skin, -0.4); x.fillRect(cx - 10, 84, 20, 4);
+    if (look.beard) { x.globalAlpha = 0.8; x.fillStyle = hair; x.beginPath(); x.ellipse(cx, 92, 30, 18, 0, 0, Math.PI * 2); x.fill(); x.fillStyle = look.skin; x.fillRect(cx - 9, 83, 18, 6); x.globalAlpha = 1; }
+    // αυτιά (σκιά στα πλάγια)
+    x.fillStyle = SC.shade(look.skin, -0.12); x.fillRect(cx + 56, 58, 10, 18); x.fillRect(cx - 66 + 256, 58, 10, 18);
+    const t = tex(c); texCache.set(k, t); return t;
+  }
+  const pmat = (o) => new THREE.MeshPhongMaterial(Object.assign({ shininess: 8, specular: new THREE.Color('#0c0c0c') }, o));
+  const manKey = (o) => (o.num ?? '') + '|' + (o.look ? o.look.skin + o.look.hair + o.look.style : '') + '|' + (o.kit ? o.kit.shirt : '');
+  function man(o) {
+    bodyGeo();
+    const g = new THREE.Group(), kit = o.kit || { shirt: '#111', second: '#ffd23f', shorts: '#111', socks: '#111' }, look = o.look || {};
+    const isRef = !o.team;
+    const skin = pmat({ color: look.skin || '#e3b08a', shininess: 16, specular: new THREE.Color('#2a2a2a') });
+    const shirtM = pmat({ map: shirtTex(kit, isRef ? null : o.num) });
+    const sleeveM = pmat({ color: kit.shirt });
+    const shortsM = pmat({ color: kit.shorts });
+    const sockM = pmat({ color: kit.socks || kit.shirt });
+    const bootM = pmat({ color: look.boots || '#111', shininess: 40, specular: new THREE.Color('#555') });
+    const gloveM = pmat({ color: '#f2f2f2' });
+    const hairM = pmat({ color: look.hair || '#222', shininess: 20 });
+    const M = (geom, m) => { const x = new THREE.Mesh(geom, m); x.matrixAutoUpdate = false; x.castShadow = true; g.add(x); return x; };
+    const parts = {
+      legs: [0, 1].map(() => ({ shorts: M(geo.thighL, shortsM), thigh: M(geo.thighL, skin), calf: M(geo.calfL, sockM), boot: M(geo.joint, bootM) })),
+      arms: [0, 1].map(() => ({ sleeve: M(geo.armL, kit.gk ? shirtM : sleeveM), up: M(geo.armL, kit.gk ? sleeveM : skin), fore: M(geo.foreL, kit.gk ? sleeveM : skin), hand: M(geo.joint, kit.gk ? gloveM : skin) })),
+      torso: M(geo.torsoL, shirtM), shorts: M(geo.shortsL, shortsM), neck: M(geo.cyl, skin),
+      head: M(geo.head, pmat({ map: faceTex(look), shininess: 14 })),
+      hair: null, hair2: null, shadow: blob(),
+    };
+    // όγκος μαλλιών ανά στυλ: 0 κοντά, 1 ξυρισμένο, 2 μακριά, 3 μοϊκάνα, 4 σγουρά
+    const st = look.style || 0;
+    if (st === 0) parts.hair = M(geo.capH, hairM);
+    if (st === 2) { parts.hair = M(geo.capH, hairM); parts.hair2 = M(geo.box, hairM); }
+    if (st === 3) parts.hair2 = M(geo.box, hairM);
+    if (st === 4) parts.hair = M(geo.head, hairM);
+    parts.shadow.material.opacity = 0.7; g.add(parts.shadow);
+    return { g, parts, st, key: manKey(o) };
+  }
+  // ορθοκανονική βάση: Y = άξονας, Z = μπροστά (προς την κατεύθυνση του παίκτη)
+  const _B = {};
+  function place(mesh, a, b, fwd, rx, rz) {
+    const Y = _B.Y || (_B.Y = new THREE.Vector3()), Z = _B.Z || (_B.Z = new THREE.Vector3()), X = _B.X || (_B.X = new THREE.Vector3());
+    Y.set(b[0] - a[0], b[2] - a[2], b[1] - a[1]); const len = Math.max(0.05, Y.length()); Y.divideScalar(len);
+    Z.set(fwd[0], 0, fwd[1]); Z.addScaledVector(Y, -Z.dot(Y));
+    if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
+    Z.normalize(); X.crossVectors(Y, Z).normalize();
+    mesh.matrix.makeBasis(X.multiplyScalar(rx), Y.multiplyScalar(len), Z.multiplyScalar(rz ?? rx));
+    mesh.matrix.setPosition((a[0] + b[0]) / 2, (a[2] + b[2]) / 2, (a[1] + b[1]) / 2);
+    mesh.matrixWorldNeedsUpdate = true;
+  }
+  function ball3(mesh, c, sx, sy, sz, fwd) {
+    const Z = _B.Z2 || (_B.Z2 = new THREE.Vector3()), X = _B.X2 || (_B.X2 = new THREE.Vector3()), Y = _B.Y2 || (_B.Y2 = new THREE.Vector3(0, 1, 0));
+    Y.set(0, 1, 0); Z.set(fwd[0], 0, fwd[1]).normalize(); X.crossVectors(Y, Z).normalize();
+    mesh.matrix.makeBasis(X.multiplyScalar(sx), Y.multiplyScalar(sy), Z.multiplyScalar(sz));
+    mesh.matrix.setPosition(c[0], c[2], c[1]); mesh.matrixWorldNeedsUpdate = true;
+  }
+  function pose(m, o, Mn) {
+    const { J, W, mix } = SC.R.rig(m, o), P = Mn.parts;
+    const o0 = W([0, 0, 0]), o1 = W([0, 1, 0]);
+    let fwd = [o1[0] - o0[0], o1[1] - o0[1]]; { const l = Math.hypot(fwd[0], fwd[1]) || 1; fwd = [fwd[0] / l, fwd[1] / l]; }
     J.legs.forEach((lg, i) => {
       const L = P.legs[i], H = W(lg.hip), K = W(lg.knee), A = W(lg.ank), T = W(lg.toe);
-      const mid = W(mix(lg.hip, lg.knee, 0.5));
-      seg(L.thigh, H, mid, 1.15); seg(L.knee, mid, K, 0.85);
-      seg(L.shin, K, A, 0.72); seg(L.boot, A, T, 0.55, 0.62);
+      const sh = W(mix(lg.hip, lg.knee, 0.42));
+      place(L.shorts, W(mix(lg.hip, lg.knee, 0.4)), W(mix(lg.hip, lg.knee, -0.05)), fwd, 0.92, 0.92);
+      place(L.thigh, K, sh, fwd, 0.86, 0.86);
+      place(L.calf, A, K, fwd, 0.66, 0.66);
+      ball3(L.boot, [(A[0] * 0.45 + T[0] * 0.55), (A[1] * 0.45 + T[1] * 0.55), Math.max(0.45, (A[2] + T[2]) / 2)], 0.62, 0.48, 1.25, [T[0] - A[0] || fwd[0], T[1] - A[1] || fwd[1]]);
     });
     J.arms.forEach((ar, i) => {
-      const L = P.arms[i], S = W(ar.sh), E = W(ar.el), Hd = W(ar.hd), slv = W(mix(ar.sh, ar.el, 0.55));
-      seg(L.up, S, slv, 0.72); seg(L.cuff, slv, W(mix(ar.sh, ar.el, 0.62)), 0.68);
-      seg(L.fore, W(mix(ar.sh, ar.el, 0.6)), Hd, 0.5);
-      L.hand.matrixAutoUpdate = false; L.hand.matrix.makeScale(0.6, 0.6, 0.6); L.hand.matrix.setPosition(Hd[0], Hd[2], Hd[1]);
+      const L = P.arms[i], S = W(ar.sh), E = W(ar.el), Hd = W(ar.hd);
+      place(L.sleeve, W(mix(ar.sh, ar.el, 0.42)), S, fwd, 0.66, 0.66);
+      place(L.up, E, W(mix(ar.sh, ar.el, 0.38)), fwd, 0.52, 0.52);
+      place(L.fore, Hd, E, fwd, 0.47, 0.47);
+      L.hand.matrix.makeScale(0.4, 0.44, 0.4); L.hand.matrix.setPosition(Hd[0], Hd[2], Hd[1]); L.hand.matrixWorldNeedsUpdate = true;
     });
-    const tt = J.torsoTop, hipC = mix(J.legs[0].hip, J.legs[1].hip, 0.5);
-    const shC = mix(J.arms[0].sh, J.arms[1].sh, 0.5);
-    // κορμός: προσανατολισμένος με τους ώμους, πιο πλατύς στο στήθος
-    const sL = W(J.arms[0].sh), sR = W(J.arms[1].sh);
-    const across = [sR[0] - sL[0], sR[1] - sL[1]], al = Math.hypot(across[0], across[1]) || 1;
-    torso(P.torso, W([hipC[0], hipC[1], hipC[2] + 0.4]), W([shC[0], shC[1], shC[2] + 0.5]), [across[0] / al, across[1] / al], 2.25, 1.25);
-    torso(P.shorts, W([hipC[0], hipC[1], hipC[2] - 0.9]), W([hipC[0], hipC[1], hipC[2] + 0.7]), [across[0] / al, across[1] / al], 2.0, 1.25);
-    const neck0 = W([tt[0], tt[1], tt[2] + 0.4]), hl = W([tt[0], tt[1] + 0.25 + J.nod, tt[2] + 2.55 - J.nod * 0.3]);
-    seg(P.neck, neck0, hl, 0.55);
-    P.head.matrixAutoUpdate = false; P.head.matrix.makeScale(1.12, 1.25, 1.12); P.head.matrix.setPosition(hl[0], hl[2], hl[1]);
-    P.hair.matrixAutoUpdate = false; P.hair.matrix.makeScale(1.2, 1.15, 1.2); P.hair.matrix.setPosition(hl[0], hl[2] + 0.12, hl[1]);
+    const tt = J.torsoTop, hipC = mix(J.legs[0].hip, J.legs[1].hip, 0.5), shC = mix(J.arms[0].sh, J.arms[1].sh, 0.5);
+    place(P.torso, W([hipC[0], hipC[1], hipC[2] + 0.3]), W([shC[0], shC[1], shC[2] + 0.9]), fwd, 2.2, 1.3);
+    place(P.shorts, W([hipC[0], hipC[1], hipC[2] - 0.9]), W([hipC[0], hipC[1], hipC[2] + 0.6]), fwd, 1.92, 1.22);
+    const neck0 = W([tt[0], tt[1], tt[2] + 0.3]), hl = W([tt[0], tt[1] + 0.25 + J.nod, tt[2] + 2.55 - J.nod * 0.3]);
+    seg(P.neck, neck0, hl, 0.58);
+    ball3(P.head, hl, 1.08, 1.27, 1.14, fwd);
+    if (P.hair) {
+      if (Mn.st === 4) ball3(P.hair, [hl[0] - fwd[0] * 0.15, hl[1] - fwd[1] * 0.15, hl[2] + 0.35], 1.32, 1.3, 1.35, fwd);
+      else ball3(P.hair, [hl[0] - fwd[0] * 0.1, hl[1] - fwd[1] * 0.1, hl[2] + 0.1], 1.14, 1.33, 1.2, fwd);
+    }
+    if (P.hair2) {
+      if (Mn.st === 3) ball3(P.hair2, [hl[0] - fwd[0] * 0.2, hl[1] - fwd[1] * 0.2, hl[2] + 1.25], 0.45, 0.6, 2.2, fwd);
+      else ball3(P.hair2, [hl[0] - fwd[0] * 0.95, hl[1] - fwd[1] * 0.95, hl[2] - 0.55], 1.9, 1.7, 0.4, fwd);
+    }
     const z = o.z || 0;
     P.shadow.position.set(o.x, 0.06, o.y + 0.6); const sc = 6.5 * Math.max(0.4, 1 - z / 40); P.shadow.scale.set(sc, sc * 0.7, 1);
-  }
-  function torso(mesh, a, b, dir, rx, rz) {
-    const Y = new THREE.Vector3(b[0] - a[0], b[2] - a[2], b[1] - a[1]); const len = Math.max(0.1, Y.length()); Y.divideScalar(len);
-    const X = new THREE.Vector3(dir[0], 0, dir[1]); X.addScaledVector(Y, -X.dot(Y)).normalize();
-    const Z = new THREE.Vector3().crossVectors(X, Y).normalize();
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.makeBasis(X.multiplyScalar(rx), Y.multiplyScalar(len), Z.multiplyScalar(rz));
-    mesh.matrix.setPosition((a[0] + b[0]) / 2, (a[2] + b[2]) / 2, (a[1] + b[1]) / 2);
   }
 
   // ---------- μπάλα ----------
   function ballMesh() {
-    const c = canvas(128, 64), x = c.getContext('2d');
-    x.fillStyle = '#f7f7f7'; x.fillRect(0, 0, 128, 64);
-    x.fillStyle = '#16171c';
-    [[16, 14], [48, 30], [80, 14], [112, 30], [32, 50], [96, 50], [64, 48], [0, 32]].forEach(([a, b]) => { x.beginPath(); for (let i = 0; i < 5; i++) { const t = (i / 5) * Math.PI * 2; x.lineTo(a + Math.cos(t) * 7, b + Math.sin(t) * 6); } x.fill(); });
-    const mm = new THREE.Mesh(new THREE.SphereGeometry(1.25, 16, 12), new THREE.MeshLambertMaterial({ map: tex(c), emissive: new THREE.Color('#222') }));
+    const c = canvas(512, 256), x = c.getContext('2d');
+    x.fillStyle = '#f7f7f7'; x.fillRect(0, 0, 512, 256);
+    x.fillStyle = '#16171c'; x.strokeStyle = 'rgba(0,0,0,0.25)'; x.lineWidth = 3;
+    const pent = (a, b, r, sy) => { x.beginPath(); for (let i = 0; i < 5; i++) { const t = (i / 5) * Math.PI * 2 - Math.PI / 2; x.lineTo(a + Math.cos(t) * r, b + Math.sin(t) * r * sy); } x.closePath(); x.fill(); };
+    for (let i = 0; i < 5; i++) { pent(i * 102.4 + 10, 62, 22, 0.9); pent(i * 102.4 + 61, 128, 26, 1); pent(i * 102.4 + 10, 194, 22, 0.9); }
+    pent(256, 8, 60, 0.15); pent(256, 248, 60, 0.15);
+    for (let i = 0; i < 10; i++) { x.beginPath(); x.moveTo(i * 51.2 + 10, 62); x.lineTo(i * 51.2 + 36, 128); x.stroke(); }
+    const mm = new THREE.Mesh(new THREE.SphereGeometry(1.25, 20, 14), new THREE.MeshPhongMaterial({ map: tex(c), shininess: 60, specular: new THREE.Color('#666'), emissive: new THREE.Color('#1a1a1a') }));
+    mm.castShadow = true;
     return mm;
   }
 
@@ -449,6 +556,7 @@
     // έδαφος: «βρεγμένο» χορτάρι που γυαλίζει κάτω από τους προβολείς
     const pitch = new THREE.Mesh(geo.plane, new THREE.MeshPhongMaterial({ map: pitchTexture(th), specular: new THREE.Color('#2a2e33'), shininess: 26 }));
     pitch.rotation.x = -Math.PI / 2; pitch.scale.set(MX1 - MX0, MY1 - MY0, 1); pitch.position.set((MX0 + MX1) / 2, 0, (MY0 + MY1) / 2);
+    pitch.receiveShadow = true;
     root.add(pitch);
     const out = new THREE.Mesh(geo.plane, new THREE.MeshPhongMaterial({ color: th.grass[2], specular: new THREE.Color('#222'), shininess: 16 })); out.rotation.x = -Math.PI / 2; out.scale.set(2400, 1600, 1); out.position.set(PW / 2, -0.2, PH / 2); root.add(out);
     const N = buildNeon(root, m, th);
@@ -505,7 +613,10 @@
     const sh = m.shake ? [SC.rand(-1, 1) * m.shake * 0.5, SC.rand(-1, 1) * m.shake * 0.5] : [0, 0];
     const x = rc.x + sh[0];
     camera.position.set(x, Math.sin(elev) * D + sh[1], tz + Math.cos(elev) * D);
+    // ο «ήλιος» των σκιών ακολουθεί το πλάνο
+    lights.sun.position.set(x - 90, 260, tz - 140); lights.sun.target.position.set(x, 0, tz - 10); lights.sun.target.updateMatrixWorld();
     camera.lookAt(x, 0, tz - (portrait ? 14 : 34));
+    if (GL.debugCam) { const d = GL.debugCam; camera.position.set(d[0], d[1], d[2]); camera.lookAt(d[3], d[4], d[5]); }
   }
 
   GL.render = (m, vw, vh) => {
@@ -521,7 +632,7 @@
         f.sum += dt; f.n++;
         if (f.n >= 150) {
           const avg = f.sum / f.n; f.n = 0; f.sum = 0;
-          if (avg > 34 && GL.q !== 'low') { GL.q = 'low'; resize(); }      // πρώτα χαμηλότερη ποιότητα
+          if (avg > 34 && GL.q !== 'low') { GL.setQ('low'); }      // πρώτα χαμηλότερη ποιότητα
           else if (avg > 48) { GL.fail('slow'); return false; }         // μετά 2D
         }
       }
@@ -532,7 +643,11 @@
     const fr = mood === 'cheer' ? (beat % 2 ? 2 : 3) : mood === 'chant' ? (beat % 2 ? 1 : 3) : beat % 2 ? 1 : 0;
     if (built.st.material.map !== built.crowd[fr]) built.st.material.map = built.crowd[fr];
     // παίκτες
-    built.men.forEach((M, o) => pose(m, o, M));
+    built.men.forEach((M, o) => {
+      // μετά από αλλαγή παίκτη (άλλο νούμερο/εμφάνιση) ξαναφτιάχνουμε το 3D μοντέλο του
+      if (M.key !== manKey(o)) { built.root.remove(M.g); M = man(o); built.men.set(o, M); built.root.add(M.g); }
+      pose(m, o, M);
+    });
     const c = m.ctrl && m.human !== null && m.state !== 'goal' ? m.ctrl : null;
     built.ring.visible = !!c && !m.demo;
     if (c) { built.ring.position.set(c.x, 0.1, c.y); built.ring.material.color.set(c.isPro ? '#ffd23f' : '#FF7A2F'); }
