@@ -505,10 +505,11 @@
       <h4>ΑΥΤΟΜΑΤΟ ΣΠΡΙΝΤ (JOYSTICK ΤΕΡΜΑ ΣΤΗΝ ΑΚΡΗ)</h4><div class="tabs">${opt('autoSprint', true, 'ΝΑΙ')}${opt('autoSprint', false, 'ΟΧΙ')}</div>
       <h4>ΔΥΣΚΟΛΙΑ</h4><div class="tabs">${opt('diff', 0, 'ΕΥΚΟΛΟ')}${opt('diff', 1, 'ΚΑΝΟΝΙΚΟ')}${opt('diff', 2, 'ΔΥΣΚΟΛΟ')}</div>
       <h4>ΗΧΟΣ</h4><div class="tabs">${opt('sound', true, 'ΝΑΙ')}${opt('sound', false, 'ΟΧΙ')}</div>
-      <h4>ΠΛΗΡΗΣ ΟΘΟΝΗ</h4><div class="tabs">${opt('full', true, 'ΝΑΙ')}${opt('full', false, 'ΟΧΙ')}</div></div>`, (a) => {
+      <h4>ΠΛΗΡΗΣ ΟΘΟΝΗ</h4><div class="tabs">${opt('full', true, 'ΝΑΙ')}${opt('full', false, 'ΟΧΙ')}</div>
+      <h4>ΕΠΑΝΑΛΗΨΗ ΓΚΟΛ</h4><div class="tabs">${opt('replay', true, 'ΝΑΙ')}${opt('replay', false, 'ΟΧΙ')}</div></div>`, (a) => {
       if (a === 'back') return UI.home();
       const [k, v] = a.split(':');
-      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' ? v === 'true' : k === 'ctrl' || k === 'gfx' || k === 'gq' ? v : +v;
+      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' || k === 'replay' ? v === 'true' : k === 'ctrl' || k === 'gfx' || k === 'gq' ? v : +v;
       if (k === 'gq' && SC.GL) SC.GL.setQ(v);
       if (k === 'gfx' && v === '3d' && SC.GL) SC.GL.enable();
       SC.saveSettings();

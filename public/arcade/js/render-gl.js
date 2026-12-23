@@ -934,6 +934,27 @@
     // ο «ήλιος» των σκιών ακολουθεί το πλάνο
     lights.sun.position.set(x - 90, 260, tz - 140); lights.sun.target.position.set(x, 0, tz - 10); lights.sun.target.updateMatrixWorld();
     camera.lookAt(x, 0, tz - (portrait ? 14 : 34));
+    // τηλεοπτικές λήψεις (επανάληψη γκολ / κοντινό σκόρερ), με ομαλή μετάβαση
+    const cmode = m.camMode;
+    if (cmode) {
+      const b = m.ball, cp = GL._cp || (GL._cp = { p: camera.position.clone(), l: new THREE.Vector3(), on: 0 });
+      let P, Lk;
+      if (cmode.k === 'close' && cmode.p) {
+        const p = cmode.p, fx = p.yx || 1, fy = p.yy || 0;
+        P = new THREE.Vector3(p.x + fx * 30 - fy * 10, 11, p.y + fy * 30 + fx * 10);
+        Lk = new THREE.Vector3(p.x, 9, p.y);
+      } else if (cmode.angle === 'goal') {
+        const gx = cmode.side ? PW : 0, sg = cmode.side ? 1 : -1;
+        P = new THREE.Vector3(gx + sg * 62, 26, CY + (b.y - CY) * 0.4 + 70);
+        Lk = new THREE.Vector3(b.x, 4 + b.z * 0.5, b.y);
+      } else {
+        P = new THREE.Vector3(b.x - (cmode.side ? 1 : -1) * 45, 13, b.y + 62);
+        Lk = new THREE.Vector3(b.x, 5 + b.z * 0.5, b.y);
+      }
+      if (!cp.on) { cp.p.copy(P); cp.l.copy(Lk); }
+      cp.p.lerp(P, cp.on ? 0.12 : 1); cp.l.lerp(Lk, cp.on ? 0.2 : 1); cp.on = 1;
+      camera.position.copy(cp.p); camera.lookAt(cp.l);
+    } else if (GL._cp) GL._cp.on = 0;
     if (GL.debugCam) { const d = GL.debugCam; camera.position.set(d[0], d[1], d[2]); camera.lookAt(d[3], d[4], d[5]); }
   }
 

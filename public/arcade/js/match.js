@@ -150,9 +150,11 @@
       }
       if (st === 'goal') {
         this.timer -= DT;
+        if (this.replay && this.replayStep()) { SC.R.follow(this); return; }
         this.celebrate();
         this.updateBall(); this.updateRef(); SC.R.follow(this);
-        if (this.timer <= 0) { if (this.checkHalf()) return; this.kickoff(1 - this.lastScorer); }
+        if (this.goalRec > 0) { this.goalRec -= DT; this.record(); }
+        if (this.timer <= 0) { this.camMode = null; if (this.checkHalf()) return; this.kickoff(1 - this.lastScorer); }
         return;
       }
       if (st === 'out') {
@@ -171,6 +173,7 @@
       const gh = this.gkHolding();
       if (this.dual) [0, 1].forEach((s) => this.withSide(s, () => (gh && gh.team.side === s ? this.humanGK(gh) : this.humanUpdate())));
       else if (gh) this.humanGK(gh); else if (this.human !== null) this.humanUpdate();
+      this.record();
       this.all().forEach((p) => {
         if (p === gh) return;
         const mine = this.dual ? this.isCtrl(p) && !(gh && gh.team === p.team) : !gh && p === this.ctrl && this.human !== null;
@@ -186,6 +189,53 @@
       this.clock += DT;
       if (this.clock >= this.halfLen) this.endHalf();
       SC.R.follow(this);
+    }
+
+    // ================= ΕΠΑΝΑΛΗΨΗ ΓΚΟΛ =================
+    record() {
+      this.hist = this.hist || [];
+      this.recN = (this.recN || 0) + 1;
+      if (this.recN % 2) return;
+      this.hist.push(this.snapshot());
+      if (this.hist.length > 170) this.hist.shift();
+    }
+    // βήμα της ακολουθίας: πανηγυρισμός → επανάληψη → κοντινό. Επιστρέφει true όσο «παίζει» η επανάληψη.
+    replayStep() {
+      const R = this.replay, I = SC.input;
+      const skip = !this.dual && !this.guest && (I.a1 || I.a2 || I.a3 || I.a4) && R.phase !== 'wait';
+      if (R.phase === 'wait') { R.delay -= DT; if (R.delay <= 0) { R.saved = this.snapshot(); R.frames = this.hist.slice(R.start); R.phase = 'play'; R.t = 0; this.camMode = { k: 'replay', angle: R.angle, side: this.ball.x < PW / 2 ? 0 : 1 }; this.snd('whistle', 0.4); } return false; }
+      if (R.phase === 'play') {
+        R.t += DT * R.speed;
+        const f = R.t * 30, a = Math.floor(f), F = R.frames;
+        if (a >= F.length - 1 || skip) {
+          // τέλος επανάληψης: επιστροφή στον πανηγυρισμό, κοντινό στον σκόρερ
+          this.setFrame(R.saved, R.saved, 1);
+          R.phase = 'close'; R.cl = skip ? 0 : 2.0;
+          this.camMode = R.scorer && !skip ? { k: 'close', p: R.scorer } : null;
+          if (skip) { this.timer = Math.min(this.timer, 0.8); this.replay = null; }
+          return false;
+        }
+        this.setFrame(F[a], F[a + 1], f - a);
+        return true;
+      }
+      if (R.phase === 'close') {
+        R.cl -= DT;
+        if (R.cl <= 0 || skip) { this.camMode = null; this.replay = null; if (skip) this.timer = Math.min(this.timer, 0.6); }
+      }
+      return false;
+    }
+    // θέσεις/στάσεις από ένα στιγμιότυπο (χωρίς σκορ, χρόνο ή κατάσταση αγώνα)
+    setFrame(a, b, k) {
+      const L = (x, y) => x + (y - x) * k, all = this.all();
+      all.forEach((p, i) => {
+        const A = a.p[i] || b.p[i], B = b.p[i]; if (!B) return;
+        p.x = L(A[0], B[0]); p.y = L(A[1], B[1]); p.z = L(A[2], B[2]);
+        p.yx = L(A[3], B[3]); p.yy = L(A[4], B[4]);
+        p.phase = B[5]; p.spd = L(A[6], B[6]); p.pose = B[7]; p.poseT = B[8]; p.state = B[9]; p.fallen = !!B[10]; p.diveDir = B[11];
+      });
+      const bl = this.ball;
+      bl.x = L(a.b[0], b.b[0]); bl.y = L(a.b[1], b.b[1]); bl.z = L(a.b[2], b.b[2]); bl.spin = b.b[3];
+      if (b.rf && this.ref) { const R = this.ref, A = a.rf || b.rf; R.x = L(A[0], b.rf[0]); R.y = L(A[1], b.rf[1]); R.yx = b.rf[2]; R.yy = b.rf[3]; R.phase = b.rf[4]; R.spd = b.rf[5]; }
     }
 
     // ================= ONLINE =================
@@ -204,6 +254,8 @@
         n: this.net.map((q) => [r2(q.amt), r(q.y), r(q.z)]),
         k: c1 ? all.indexOf(c1) : -1, m: this.cx ? this.cx[1].mode : null,
         sp: sp ? [sp.kind, all.indexOf(sp.taker)] : null,
+        rp: this.replay && this.replay.phase === 'play' ? 1 : 0,
+        cm: this.camMode ? [this.camMode.k, this.camMode.p ? all.indexOf(this.camMode.p) : -1, this.camMode.angle || '', this.camMode.side || 0] : null,
       };
     }
 
@@ -248,6 +300,8 @@
       this.ctrl = b.k >= 0 ? all[b.k] : null;
       if (b.m && b.m !== this.mode) { this.mode = b.m; SC.input.setMode && SC.input.setMode(b.m, false); }
       this.sp = b.sp ? { kind: b.sp[0], taker: all[b.sp[1]], T: all[b.sp[1]] ? all[b.sp[1]].team : null } : null;
+      this.camMode = b.cm ? { k: b.cm[0], p: all[b.cm[1]] || null, angle: b.cm[2], side: b.cm[3] } : null;
+      this.replayOn = !!b.rp;
       if (this.state === 'goal' && prevSt !== 'goal' && this.scoringTeam) {
         const T = this.scoringTeam;
         for (let i = 0; i < 90; i++) this.parts.push({ x: bl.x, y: bl.y, z: rand(8, 22), vx: rand(-80, 80), vy: rand(-80, 80), vz: rand(40, 140), g: 80, c: SC.pick([T.kit.shirt, T.kit.second, '#ffffff', '#FF7A2F', '#ffd23f']), life: rand(1.6, 3), sz: 0.6 });
@@ -1412,7 +1466,8 @@
       let fr = 1.15;
       if (b.z > 0 || b.vz > 0) {
         b.vz -= (GRAV + (b.shot && b.shot.dip ? b.shot.dip : 0)) * DT; b.z += b.vz * DT; fr = 0.15;
-        if (b.z <= 0) { b.z = 0; if (b.vz < -30) { b.vz = -b.vz * 0.45; } else b.vz = 0; }
+        // αναπήδηση: χάνει ύψος και λίγη ταχύτητα σε κάθε σκάσιμο (όπως σε αληθινό χορτάρι)
+        if (b.z <= 0) { b.z = 0; if (b.vz < -30) { b.vz = -b.vz * 0.48; b.vx *= 0.86; b.vy *= 0.86; } else b.vz = 0; }
       }
       b.vx *= 1 - fr * DT; b.vy *= 1 - fr * DT;
       const sp = Math.hypot(b.vx, b.vy);
@@ -1481,6 +1536,11 @@
       }
       T.stats.scorers.push({ name: sc ? sc.name : '—', min, own, assist: assist && assist.name, pro: sc && sc.isPro });
       this.lastScorer = T.side; this.state = 'goal'; this.timer = 4.4; this.scoringTeam = T;
+      // τηλεοπτική επανάληψη του γκολ σε αργή κίνηση + κοντινό στον σκόρερ
+      if (!this.demo && SC.settings.replay !== false && this.hist && this.hist.length > 30) {
+        this.replay = { delay: 1.6, i: 0, speed: 0.6, start: Math.max(0, this.hist.length - 72), scorer: own ? null : sc, phase: 'wait', angle: Math.random() < 0.5 ? 'goal' : 'side' };
+        this.goalRec = 0.7; this.timer = 1.6 + (93 / 30) / 0.6 + 0.6 + 2.0;
+      }
       this.slow = 0.9; this.slowAcc = 0;
       this.celeb = own || !sc ? null : { p: sc, style: SC.pick(['kneel', 'plane', 'cheer', 'shh', 'ear', 'fist', 'dance']), t0: this.t, said: false, tx: clamp(sc.x + T.dir * 40, 20, PW - 20), ty: PH - 14 };
       this.say('ΓΚΟΛ!', (sc ? (sc.num != null ? sc.num + ' ' : '') + SC.up(sc.name) : '') + (own ? ' (ΑΥΤ.)' : '') + '  ' + min + "'", 3.4, '#FF7A2F', true);
@@ -1549,7 +1609,8 @@
         else SC.R.render(this, ctx, vw, vh, SC.Q || 1);
       } else { SC.GL && SC.GL.hide(); SC.R.render(this, ctx, vw, vh, SC.Q || 1); }
       if (!this.demo) this.renderHUD(ctx, vw, vh);
-      this.renderBanner(ctx, vw, vh);
+      const rpOn = this.guest ? this.replayOn : this.replay && this.replay.phase === 'play';
+      if (rpOn) this.renderReplay(ctx, vw, vh); else this.renderBanner(ctx, vw, vh);
     }
 
     txt(ctx, s, x, y, col, align = 'left', size = 8) {
@@ -1573,6 +1634,15 @@
         if (!me) { ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 0.4; ctx.stroke(); }
       });
       ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(mx + (this.ball.x / PW) * mw, my + (this.ball.y / PH) * mh, 1.1, 0, 7); ctx.fill();
+    }
+
+    // ταινία «επανάληψης»: μαύρες μπάρες, κόκκινη τελεία, οδηγία για παράλειψη
+    renderReplay(ctx, vw, vh) {
+      const h = Math.round(vh * 0.09);
+      ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(0, 0, vw, h); ctx.fillRect(0, vh - h, vw, h);
+      if (Math.floor(this.t * 2) % 2 === 0) { ctx.fillStyle = '#ff3b3b'; ctx.beginPath(); ctx.arc(12, vh - h / 2, 3, 0, 7); ctx.fill(); }
+      this.txt(ctx, 'ΕΠΑΝΑΛΗΨΗ', 20, Math.round(vh - h / 2 + 3), '#ffffff', 'left', 8);
+      if (!this.guest && !this.dual) this.txt(ctx, 'ΠΑΤΑ ΓΙΑ ΣΥΝΕΧΕΙΑ', vw - 10, Math.round(vh - h / 2 + 3), '#9aa0aa', 'right', 6);
     }
 
     renderBanner(ctx, vw, vh) {
