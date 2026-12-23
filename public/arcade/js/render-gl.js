@@ -494,7 +494,7 @@
   function updCamera(m, vw, vh) {
     const rc = SC.R.cam, portrait = vw < vh;
     // τηλεοπτικό πλάνο: λίγο πιο χαμηλά και πιο ανοιχτά, ώστε να φαίνεται και το στάδιο
-    const width = (portrait ? 120 : 250) / (rc.zoom || 1);
+    const width = portrait ? 120 : 250; // σταθερό πλάνο, χωρίς zoom
     const elev = portrait ? 0.5 : 0.38;
     // σε κάθετη οθόνη η κάμερα ακολουθεί και το βάθος (y) της μπάλας
     const want = PH / 2 + (m.ball.y - PH / 2) * (portrait ? 0.55 : 0.22);

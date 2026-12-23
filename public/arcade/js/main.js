@@ -132,6 +132,15 @@
   };
   addEventListener('pointerdown', () => SC.fullscreen(), { once: true, capture: true });
 
+  // iPhone: ο Safari αγνοεί το «user-scalable=no» και κάνει zoom σε γρήγορα διπλά πατήματα ή με δύο δάχτυλα.
+  // Το σταματάμε, εκτός από τα πεδία κειμένου.
+  const typing = (e) => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => document.addEventListener(n, (e) => e.preventDefault(), { passive: false }));
+  document.addEventListener('dblclick', (e) => { if (!typing(e)) e.preventDefault(); }, { passive: false });
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => { const now = Date.now(); if (now - lastTouchEnd < 350 && !typing(e) && !e.target.closest('#screen button, #screen a')) e.preventDefault(); lastTouchEnd = now; }, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+
   // ---- εκκίνηση ----
   async function boot() {
     const bar = document.getElementById('loadbar');
