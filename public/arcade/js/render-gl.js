@@ -17,7 +17,7 @@
     if (GL.ok) return Promise.resolve(true);
     if (GL.loading) return GL.loading;
     GL.loading = new Promise((res) => {
-      const go = () => { try { init(); GL.ok = true; res(true); } catch (e) { console.warn('3D init', e); GL.fail('init'); res(false); } };
+      const go = () => { try { init(); GL.ok = true; loadHuman(); res(true); } catch (e) { console.warn('3D init', e); GL.fail('init'); res(false); } };
       if (window.THREE) return go();
       const s = document.createElement('script');
       s.src = 'js/three.min.js'; s.onload = go; s.onerror = () => { GL.fail('load'); res(false); };
@@ -405,6 +405,212 @@
     P.shadow.position.set(o.x, 0.06, o.y + 0.6); const sc = 6.5 * Math.max(0.4, 1 - z / 40); P.shadow.scale.set(sc, sc * 0.7, 1);
   }
 
+  // ================= ΑΝΘΡΩΠΙΝΟΙ ΠΑΙΚΤΕΣ (μοντέλο Quaternius, CC0) =================
+  // Ένα 3D μοντέλο ανθρώπου με σκελετό. Τα κόκαλα τα κινούμε με τις ίδιες κινήσεις του παιχνιδιού
+  // (τρέξιμο, σουτ, τάκλιν…), και τα ρούχα βάφονται με τα χρώματα κάθε ομάδας μέσα στον shader.
+  const HUM = { ready: false };
+  function loadHuman() {
+    if (HUM.loading) return;
+    HUM.loading = Promise.all([fetch('models/player.json').then((r) => r.json()), fetch('models/player.bin').then((r) => r.arrayBuffer())])
+      .then(([meta, bin]) => {
+        const TL = new THREE.TextureLoader();
+        const ld = (u) => { const t = TL.load(u); t.anisotropy = 4; t.flipY = false; return t; };
+        HUM.meta = meta;
+        HUM.tex = { body: ld('models/body.jpg'), eye: ld('models/eye.jpg'), hair: ld('models/hair.jpg') };
+        const arr = (d) => { const T = { float32: Float32Array, uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array }[d.t]; return new T(bin, d.o, d.n); };
+        const mk = (p, skinned) => {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.BufferAttribute(arr(p.pos), 3));
+          g.setAttribute('normal', new THREE.BufferAttribute(arr(p.nor), 3));
+          g.setAttribute('uv', new THREE.BufferAttribute(arr(p.uv), 2));
+          if (skinned) {
+            g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(Uint16Array.from(arr(p.j)), 4));
+            g.setAttribute('skinWeight', new THREE.BufferAttribute(arr(p.w), 4));
+            // περιοχές ρούχων ως «one-hot», ώστε τα όρια να μη βγάζουν λάθος χρώμα
+            const rg = arr(p.reg), r1 = new Float32Array(rg.length * 4), r2 = new Float32Array(rg.length * 2);
+            rg.forEach((r, i) => { if (r >= 1 && r <= 4) r1[i * 4 + r - 1] = 1; else if (r === 5 || r === 6) r2[i * 2 + r - 5] = 1; });
+            g.setAttribute('aR1', new THREE.BufferAttribute(r1, 4)); g.setAttribute('aR2', new THREE.BufferAttribute(r2, 2));
+          }
+          g.setIndex(new THREE.BufferAttribute(arr(p.idx), 1));
+          return g;
+        };
+        HUM.geo = {}; Object.keys(meta.parts).forEach((k) => (HUM.geo[k] = mk(meta.parts[k], k === 'body')));
+        // σκελετός σε κατάσταση ηρεμίας
+        const M4 = (a) => new THREE.Matrix4().fromArray(a);
+        HUM.bones = meta.bones.map((b) => { const m = M4(b.m), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(p, q, s); return { name: b.name, parent: b.parent, p, q, s, ibm: M4(b.ibm) }; });
+        HUM.idx = {}; HUM.bones.forEach((b, i) => (HUM.idx[b.name] = i));
+        // παγκόσμιος προσανατολισμός (στο μοντέλο) κάθε κόκαλου στη θέση ηρεμίας + κατεύθυνση προς το παιδί του
+        HUM.bwq = HUM.bones.map((b) => { const w = b.ibm.clone().invert(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); w.decompose(p, q, s); return q; });
+        HUM.bwp = HUM.bones.map((b) => new THREE.Vector3().setFromMatrixPosition(b.ibm.clone().invert()));
+        HUM.childDir = HUM.bones.map((b, i) => { const c = HUM.bones.findIndex((x) => x.parent === i); return c >= 0 ? HUM.bones[c].p.clone().normalize() : new THREE.Vector3(0, 1, 0); });
+        const CH = { thigh_l: 'calf_l', thigh_r: 'calf_r', calf_l: 'foot_l', calf_r: 'foot_r', foot_l: 'ball_l', foot_r: 'ball_r', upperarm_l: 'lowerarm_l', upperarm_r: 'lowerarm_r', lowerarm_l: 'hand_l', lowerarm_r: 'hand_r', spine_01: 'spine_02', spine_02: 'spine_03', spine_03: 'neck_01', neck_01: 'Head' };
+        Object.keys(CH).forEach((k) => { const i = HUM.idx[k], c = HUM.idx[CH[k]]; if (i != null && c != null) HUM.childDir[i] = HUM.bones[c].p.clone().normalize(); });
+        // κλίμακα: το μήκος ποδιού του μοντέλου = το μήκος ποδιού των παικτών μας
+        const st = SC.R.rig({ t: 0 }, { x: 0, y: 0, yx: 0, yy: 1, phase: 0, spd: 0, pose: '', at: 0 }).J;
+        const ourLeg = st.legs[0].hip[2] - st.legs[0].ank[2];
+        const modelLeg = HUM.bwp[HUM.idx.thigh_l].y - HUM.bwp[HUM.idx.foot_l].y;
+        HUM.S = ourLeg / modelLeg;
+        _h = { c: new THREE.Vector3(), d: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), q3: new THREE.Quaternion(), m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3() };
+        HUM.ready = true;
+        if (built) built.uid = null; // ξαναστήνουμε τη σκηνή με τους νέους παίκτες
+      })
+      .catch((e) => { console.warn('human model', e); HUM.failed = true; });
+  }
+
+  // υλικό με χρώματα ομάδας: περιοχές 0 δέρμα, 1 φανέλα, 2 σορτσάκι, 3 κάλτσες, 4 παπούτσια, 5 πήχης, 6 χέρια
+  const PAT = { solid: 0, stripes: 1, hoops: 2, halves: 3, sash: 4 };
+  let REFSKIN = null;
+  function numTex(num, ink) {
+    const k = 'num' + num + ink; if (texCache.has(k)) return texCache.get(k);
+    const c = canvas(128, 128), x = c.getContext('2d');
+    x.font = '700 96px "Roboto Condensed", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineWidth = 8; x.strokeStyle = ink === '#ffffff' ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.45)'; x.strokeText(String(num), 64, 68);
+    x.fillStyle = ink; x.fillText(String(num), 64, 68);
+    const t = tex(c); texCache.set(k, t); return t;
+  }
+  function kitMat(o) {
+    const kit = o.kit || {}, look = o.look || {}, D = HUM.meta.decal;
+    const sec = kit.second && kit.second !== '#111318' ? kit.second : SC.shade(kit.shirt || '#888', -0.35);
+    const light = SC.lum(kit.shirt || '#888') > 0.55;
+    REFSKIN = REFSKIN || new THREE.Color('#e9b48f');
+    const tint = new THREE.Color(look.skin || '#e3b08a'); tint.r /= REFSKIN.r; tint.g /= REFSKIN.g; tint.b /= REFSKIN.b;
+    const hasNum = o.num != null && o.team;
+    const u = {
+      uShirt: { value: new THREE.Color(kit.shirt || '#222') }, uSec: { value: new THREE.Color(sec) }, uShorts: { value: new THREE.Color(kit.shorts || '#111') },
+      uSocks: { value: new THREE.Color(kit.socks || kit.shirt || '#111') }, uBoots: { value: new THREE.Color(look.boots || '#111') }, uSkin: { value: tint },
+      uPat: { value: kit.gk ? 0 : PAT[kit.pat] || 0 }, uGK: { value: kit.gk ? 1 : 0 }, uHasNum: { value: hasNum ? 1 : 0 },
+      uNum: { value: hasNum ? numTex(o.num, light ? '#15161c' : '#ffffff') : HUM.tex.eye }, uDec: { value: new THREE.Vector4(D.x0, D.x1, D.y0, D.y1) },
+    };
+    const m = new THREE.MeshPhongMaterial({ map: HUM.tex.body, shininess: 12, specular: new THREE.Color('#151515') });
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'attribute vec4 aR1;\nattribute vec2 aR2;\nvarying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvR1 = aR1; vR2 = aR2; vBind = position;');
+      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin;\nuniform float uPat, uGK, uHasNum;\nuniform sampler2D uNum;\nuniform vec4 uDec;\n' +
+        sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          float sk = 1.0 - vR1.x - vR1.y - vR1.z - vR1.w - vR2.x - vR2.y;
+          float r = 0.0, best = sk;
+          if (vR1.x > best) { best = vR1.x; r = 1.0; }
+          if (vR1.y > best) { best = vR1.y; r = 2.0; }
+          if (vR1.z > best) { best = vR1.z; r = 3.0; }
+          if (vR1.w > best) { best = vR1.w; r = 4.0; }
+          if (vR2.x > best) { best = vR2.x; r = 5.0; }
+          if (vR2.y > best) { best = vR2.y; r = 6.0; }
+          vec3 base = diffuseColor.rgb;
+          float L = dot(base, vec3(0.299, 0.587, 0.114));
+          bool shirt = r == 1.0 || (uGK > 0.5 && r == 5.0);
+          if (shirt) {
+            vec3 c = uShirt;
+            if (uPat == 1.0) c = mix(c, uSec, step(0.5, fract(vBind.x * 11.0 + 0.25)));
+            else if (uPat == 2.0) c = mix(c, uSec, step(0.55, fract(vBind.y * 9.0)));
+            else if (uPat == 3.0) c = mix(c, uSec, step(0.0, vBind.x));
+            else if (uPat == 4.0) c = mix(c, uSec, step(abs(vBind.y - 1.25 + vBind.x * 1.1), 0.05));
+            if (uHasNum > 0.5 && vBind.z < -0.02) {
+              vec2 nu = vec2((vBind.x - uDec.x) / (uDec.y - uDec.x), (vBind.y - uDec.z) / (uDec.w - uDec.z));
+              if (nu.x > 0.0 && nu.x < 1.0 && nu.y > 0.0 && nu.y < 1.0) { vec4 t = texture2D(uNum, vec2(1.0 - nu.x, nu.y)); c = mix(c, t.rgb, t.a); }
+            }
+            diffuseColor.rgb = c * (0.78 + 0.2 * smoothstep(0.1, 0.6, L));
+          } else if (r == 2.0) diffuseColor.rgb = uShorts;
+          else if (r == 3.0) diffuseColor.rgb = uSocks;
+          else if (r == 4.0) diffuseColor.rgb = uBoots;
+          else if (r == 6.0 && uGK > 0.5) diffuseColor.rgb = vec3(0.95);
+          else diffuseColor.rgb = base * uSkin;
+        }`);
+    };
+    m.customProgramCacheKey = () => 'sca-kit';
+    return m;
+  }
+  const HAIRS3 = ['Hair_SimpleParted', 'Hair_Buzzed', 'Hair_Long', 'Hair_SimpleParted', 'Hair_Long'];
+  function human(o) {
+    const H = HUM, g = new THREE.Group();
+    const bones = H.bones.map((b) => { const x = new THREE.Bone(); x.name = b.name; x.position.copy(b.p); x.quaternion.copy(b.q); x.scale.copy(b.s); return x; });
+    H.bones.forEach((b, i) => { if (b.parent >= 0) bones[b.parent].add(bones[i]); });
+    const mesh = new THREE.SkinnedMesh(H.geo.body, kitMat(o));
+    mesh.add(bones[0]);
+    mesh.bind(new THREE.Skeleton(bones, H.bones.map((b) => b.ibm.clone())));
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    g.add(mesh); g.scale.setScalar(H.S);
+    const head = bones[H.idx.Head], look = o.look || {};
+    const hairM = new THREE.MeshPhongMaterial({ map: H.tex.hair, color: new THREE.Color(look.hair || '#2a1d14').multiplyScalar(1.6), shininess: 20, specular: new THREE.Color('#222'), side: THREE.DoubleSide });
+    const att = (k, mat) => { const x = new THREE.Mesh(H.geo[k], mat); x.castShadow = true; x.frustumCulled = false; head.add(x); return x; };
+    att('eyes', new THREE.MeshPhongMaterial({ map: H.tex.eye, shininess: 60, specular: new THREE.Color('#666') }));
+    att('brows', hairM);
+    if (!(look.style === 1 && !look.beard && o.team)) att(HAIRS3[look.style || 0] || 'Hair_SimpleParted', hairM);
+    if (look.beard) att('Hair_Beard', hairM);
+    const shadow = blob(); shadow.material.opacity = 0.55;
+    const root = new THREE.Group(); root.add(g); root.add(shadow);
+    return { g: root, human: true, inner: g, bones, shadow, key: manKey(o) };
+  }
+
+  // κίνηση του σκελετού από τις αρθρώσεις του παιχνιδιού
+  let _h = null;
+  const T3 = (w) => new THREE.Vector3(w[0], w[2], w[1]); // κόσμος → three
+  function worldQ(obj, out) { obj.matrixWorld.decompose(_h.p, out, _h.s); return out; }
+  function setWorldQ(bone, qW) { worldQ(bone.parent, _h.q3); bone.quaternion.copy(_h.q3.invert().multiply(qW)); bone.updateWorldMatrix(false, false); }
+  function aimBone(bone, i, dir) {
+    if (dir.lengthSq() < 1e-6) return;
+    bone.quaternion.copy(HUM.bones[i].q); bone.updateWorldMatrix(false, false);
+    const qW = worldQ(bone, _h.q);
+    const cur = _h.c.copy(HUM.childDir[i]).applyQuaternion(qW).normalize();
+    _h.q2.setFromUnitVectors(cur, _h.d.copy(dir).normalize());
+    setWorldQ(bone, _h.q2.multiply(qW));
+  }
+  function basisBone(bone, i, left, up, fwd) {
+    _h.m.makeBasis(left, up, fwd); _h.q2.setFromRotationMatrix(_h.m);
+    setWorldQ(bone, _h.q2.multiply(HUM.bwq[i]));
+  }
+  function poseHuman(m, o, M) {
+    const { J, W, mix } = SC.R.rig(m, o), I = HUM.idx, B = M.bones;
+    const o0 = W([0, 0, 0]), o1 = W([0, 1, 0]);
+    const fwd = new THREE.Vector3(o1[0] - o0[0], 0, o1[1] - o0[1]).normalize();
+    const hipC = T3(W(mix(J.legs[0].hip, J.legs[1].hip, 0.5)));
+    const top = T3(W(J.torsoTop));
+    const up = top.clone().sub(hipC).normalize();
+    const f2 = fwd.clone().addScaledVector(up, -fwd.dot(up)).normalize();
+    const left = new THREE.Vector3().crossVectors(up, f2).normalize();
+    // ποιο πόδι/χέρι είναι αριστερό (το μοντέλο έχει αριστερά = +X)
+    const lg0 = T3(W(J.legs[0].hip)).sub(hipC).dot(left) > 0 ? 0 : 1;
+    const ar0 = T3(W(J.arms[0].sh)).sub(top).dot(left) > 0 ? 0 : 1;
+    M.inner.children[0].updateWorldMatrix(true, false);
+    B.forEach((b, i) => { b.position.copy(HUM.bones[i].p); b.quaternion.copy(HUM.bones[i].q); });
+    B[0].updateWorldMatrix(false, false);
+    // λεκάνη: θέση και προσανατολισμός
+    const pel = B[I.pelvis];
+    const upr = new THREE.Vector3(0, 1, 0).lerp(up, 0.35).normalize(), fpel = fwd.clone().addScaledVector(upr, -fwd.dot(upr)).normalize(), lpel = new THREE.Vector3().crossVectors(upr, fpel);
+    pel.position.copy(B[0].worldToLocal(hipC.clone()));
+    pel.updateWorldMatrix(false, false);
+    basisBone(pel, I.pelvis, lpel, upr, fpel);
+    const sp = up.clone();
+    ['spine_01', 'spine_02'].forEach((n) => { B[I[n]].updateWorldMatrix(false, false); aimBone(B[I[n]], I[n], sp); });
+    // στήθος: ακολουθεί τους ώμους (στροφή κορμού στο τρέξιμο)
+    const shL = T3(W(J.arms[ar0].sh)), shR = T3(W(J.arms[1 - ar0].sh));
+    const lch = shL.clone().sub(shR); lch.addScaledVector(up, -lch.dot(up)).normalize();
+    const fch = new THREE.Vector3().crossVectors(lch, up).normalize();
+    B[I.spine_03].updateWorldMatrix(false, false); basisBone(B[I.spine_03], I.spine_03, lch, up, fch);
+    const headP = T3(W([J.torsoTop[0], J.torsoTop[1] + 0.25 + J.nod, J.torsoTop[2] + 2.55 - J.nod * 0.3]));
+    const hd = headP.clone().sub(top).normalize().lerp(new THREE.Vector3(0, 1, 0), 0.6).normalize(); // το κεφάλι μένει πιο όρθιο
+    B[I.neck_01].updateWorldMatrix(false, false); aimBone(B[I.neck_01], I.neck_01, hd.clone().lerp(up, 0.5));
+    const fh = fwd.clone().addScaledVector(hd, -fwd.dot(hd)).normalize();
+    B[I.Head].updateWorldMatrix(false, false); basisBone(B[I.Head], I.Head, new THREE.Vector3().crossVectors(hd, fh), hd, fh);
+    // χέρια
+    [['l', ar0], ['r', 1 - ar0]].forEach(([s, ai]) => {
+      const a = J.arms[ai], S = T3(W(a.sh)), E = T3(W(a.el)), Hd = T3(W(a.hd));
+      B[I['clavicle_' + s]].updateWorldMatrix(false, false);
+      const ua = B[I['upperarm_' + s]]; ua.updateWorldMatrix(false, false); aimBone(ua, I['upperarm_' + s], E.clone().sub(S));
+      const la = B[I['lowerarm_' + s]]; la.updateWorldMatrix(false, false); aimBone(la, I['lowerarm_' + s], Hd.clone().sub(E));
+      B[I['hand_' + s]].updateWorldMatrix(false, false);
+    });
+    // πόδια
+    [['l', lg0], ['r', 1 - lg0]].forEach(([s, li]) => {
+      const l = J.legs[li], H = T3(W(l.hip)), K = T3(W(l.knee)), A = T3(W(l.ank)), T = T3(W(l.toe));
+      const th = B[I['thigh_' + s]]; th.updateWorldMatrix(false, false); aimBone(th, I['thigh_' + s], K.clone().sub(H));
+      const ca = B[I['calf_' + s]]; ca.updateWorldMatrix(false, false); aimBone(ca, I['calf_' + s], A.clone().sub(K));
+      const ft = B[I['foot_' + s]]; ft.updateWorldMatrix(false, false); aimBone(ft, I['foot_' + s], T.clone().sub(A).add(new THREE.Vector3(0, -0.35, 0)));
+    });
+    const z = o.z || 0;
+    M.shadow.position.set(o.x, 0.06, o.y + 0.6); const sc = 6.5 * Math.max(0.4, 1 - z / 40); M.shadow.scale.set(sc, sc * 0.7, 1);
+  }
+
   // ---------- μπάλα ----------
   function ballMesh() {
     const c = canvas(512, 256), x = c.getContext('2d');
@@ -581,7 +787,7 @@
     const nets = [goal(root, 0, 1, netC), goal(root, PW, -1, netC)];
     // παίκτες + διαιτητής
     const men = new Map();
-    const add = (o) => { const M = man(o); men.set(o, M); root.add(M.g); };
+    const add = (o) => { const M = HUM.ready ? human(o) : man(o); men.set(o, M); root.add(M.g); };
     m.teams.forEach((T) => T.players.forEach(add));
     if (m.ref) add(m.ref);
     const ring = new THREE.Mesh(geo.ring, new THREE.MeshBasicMaterial({ color: 0xff7a2f, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -645,8 +851,8 @@
     // παίκτες
     built.men.forEach((M, o) => {
       // μετά από αλλαγή παίκτη (άλλο νούμερο/εμφάνιση) ξαναφτιάχνουμε το 3D μοντέλο του
-      if (M.key !== manKey(o)) { built.root.remove(M.g); M = man(o); built.men.set(o, M); built.root.add(M.g); }
-      pose(m, o, M);
+      if (M.key !== manKey(o)) { built.root.remove(M.g); M = HUM.ready ? human(o) : man(o); built.men.set(o, M); built.root.add(M.g); }
+      if (M.human) poseHuman(m, o, M); else pose(m, o, M);
     });
     const c = m.ctrl && m.human !== null && m.state !== 'goal' ? m.ctrl : null;
     built.ring.visible = !!c && !m.demo;
