@@ -21,7 +21,7 @@
   // «κάρφωμα» πλήκτρου από τις Ρυθμίσεις: το επόμενο πάτημα πάει στη συγκεκριμένη ενέργεια (με ανταλλαγή αν ήταν πιασμένο)
   I.captureKey = (k, done) => { I._cap = { k, done }; };
   const LABELS = {
-    att: { b1: 'ΠΑΣΑ', b2: 'ΚΑΘΕΤΗ', b3: 'ΜΑΚΡΙΑ', b4: 'ΣΟΥΤ', bSw: 'ΖΗΤΑ ΠΑΣΑ' },
+    att: { b1: 'ΠΑΣΑ', b2: 'ΚΑΘΕΤΗ', b3: 'ΜΑΚΡΙΑ', b4: 'ΣΟΥΤ', bSw: 'ΚΙΝΗΣΗ' },
     def: { b1: 'ΚΛΕΨΙΜΟ', b2: 'ΠΙΕΣΗ', b3: 'ΣΩΜΑ', b4: 'ΤΑΚΛΙΝ', bSw: 'ΑΛΛΑΓΗ' },
   };
   // εικονίδια κουμπιών (SVG, χωρίς εξωτερικά αρχεία)
@@ -77,6 +77,9 @@
     I.autoSprint = SC.settings.autoSprint !== false && stickMag > 0.92;
     // χειρονομία (swipe) για κόλπο: μένει διαθέσιμη μέχρι να τη «φάει» ο αγώνας ή να περάσουν 0.4"
     if (I.swipe && performance.now() - I.swipe.t > 400) I.swipe = null;
+    if (I.bgest && performance.now() - I.bgest.t > 300) I.bgest = null;
+    // πληκτρολόγιο: κόλπο (U) κρατημένο + σουτ/πάσα = σκαφτό/κρεμαστή
+    if (has('trick') && (has('a4') || has('a1'))) I.kmod = 'up'; else if (!has('a4') && !has('a1')) I.kmod = null;
   };
 
   // αλλάζει ετικέτες/χρώματα των κουμπιών ανάλογα με το ποιος έχει τη μπάλα
@@ -93,6 +96,7 @@
     const sw = document.getElementById('bSw');
     sw.classList.toggle('call', !!career);
     if (career) { sw.innerHTML = svg('call') + '<span>ΖΗΤΑ ΠΑΣΑ</span>'; sw.hidden = mode === 'def'; }
+    else if (mode === 'att') { sw.innerHTML = svg('through') + '<span>ΚΙΝΗΣΗ</span>'; sw.hidden = false; }
     else { sw.innerHTML = svg('sw') + '<span>ΑΛΛΑΓΗ</span>'; sw.hidden = false; }
     const simple = SC.settings.ctrl === 'simple';
     wrap.classList.toggle('simple', simple);
@@ -145,8 +149,11 @@
     zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
     const bind = (id, k) => {
       const b = document.getElementById(id);
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); tb[k] = true; latch[k] = true; b.classList.add('on'); SC.sfx.init(); if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {} });
-      const up = () => { tb[k] = false; b.classList.remove('on'); };
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); tb[k] = true; latch[k] = true; b._g = { x: e.clientX, y: e.clientY }; b.classList.add('on'); SC.sfx.init(); if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {} });
+      // χειρονομία πάνω στο κουμπί (σύρσιμο πριν το άφημα): πάνω = σκαφτό / κρεμαστή, πλάι = φάλτσο
+      const up = (e) => { tb[k] = false; b.classList.remove('on');
+        if (e && e.type === 'pointerup' && b._g) { const dx = e.clientX - b._g.x, dy = e.clientY - b._g.y, l = Math.hypot(dx, dy); if (l > 26) I.bgest = { k, dir: -dy > Math.abs(dx) ? 'up' : Math.abs(dx) > -dy && Math.abs(dx) > Math.abs(dy) ? 'side' : 'down', t: performance.now() }; }
+        b._g = null; };
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
     };
     ['bSprint', 'bTrick'].forEach((id) => { const b = document.getElementById(id); b.insertAdjacentHTML('afterbegin', svg(id === 'bSprint' ? 'sprint' : 'trick')); });
