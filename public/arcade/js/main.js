@@ -9,6 +9,7 @@
     const target = W < H ? 290 : 270;
     const s = Math.max(1, Math.min(W, H) / target);
     vw = Math.round(W / s); vh = Math.round(H / s);
+    SC.VW = vw; SC.VH = vh;
     // ο καμβάς αποδίδεται στην ανάλυση της συσκευής (καθαρές γραμμές), οι μονάδες μένουν λογικές
     const dpr = window.devicePixelRatio || 1;
     SC.Q = Math.max(1, Math.min(3, (W * dpr) / vw, 1400 / vw));

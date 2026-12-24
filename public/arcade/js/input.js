@@ -100,9 +100,12 @@
     else { sw.innerHTML = svg('sw') + '<span>ΑΛΛΑΓΗ</span>'; sw.hidden = false; }
     const simple = SC.settings.ctrl === 'simple';
     wrap.classList.toggle('simple', simple);
-    document.getElementById('bSprint').hidden = simple && SC.settings.autoSprint !== false;
+    // τηλεοπτικό στυλ κινητού: ΣΠΡΙΝΤ πάντα ορατό στο δεξί σύμπλεγμα (swipe πάνω του = κόλπο), ΚΑΘΕΤΗ ορατή στην επίθεση
+    const spb = document.getElementById('bSprint');
+    spb.hidden = false; spb.innerHTML = '<span>' + (mode === 'att' ? 'ΣΠΡΙΝΤ<br><small>&amp;</small> ΚΟΛΠΟ' : 'ΣΠΡΙΝΤ') + '</span>';
     document.getElementById('bTrick').hidden = simple || mode === 'def';
-    ['b2', 'b3'].forEach((id) => (document.getElementById(id).hidden = simple));
+    document.getElementById('b2').hidden = simple && mode === 'def';
+    document.getElementById('b3').hidden = simple;
   };
 
   // ---- Αφή ----
@@ -152,7 +155,7 @@
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); tb[k] = true; latch[k] = true; b._g = { x: e.clientX, y: e.clientY }; b.classList.add('on'); SC.sfx.init(); if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {} });
       // χειρονομία πάνω στο κουμπί (σύρσιμο πριν το άφημα): πάνω = σκαφτό / κρεμαστή, πλάι = φάλτσο
       const up = (e) => { tb[k] = false; b.classList.remove('on');
-        if (e && e.type === 'pointerup' && b._g) { const dx = e.clientX - b._g.x, dy = e.clientY - b._g.y, l = Math.hypot(dx, dy); if (l > 26) I.bgest = { k, dir: -dy > Math.abs(dx) ? 'up' : Math.abs(dx) > -dy && Math.abs(dx) > Math.abs(dy) ? 'side' : 'down', t: performance.now() }; }
+        if (e && e.type === 'pointerup' && b._g) { const dx = e.clientX - b._g.x, dy = e.clientY - b._g.y, l = Math.hypot(dx, dy); if (l > 26) I.bgest = { k, dir: -dy > Math.abs(dx) ? 'up' : Math.abs(dx) > -dy && Math.abs(dx) > Math.abs(dy) ? 'side' : 'down', v: { x: dx / l, y: dy / l }, t: performance.now() }; }
         b._g = null; };
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
     };

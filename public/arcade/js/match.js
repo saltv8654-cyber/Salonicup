@@ -544,6 +544,8 @@
         if (pressed('trick')) this.doTrick(p, true);
         // swipe στην οθόνη: κόλπο προς την κατεύθυνση της χειρονομίας
         if (I.swipe && !this.charging) { const sw = I.swipe; SC.input.swipe = null; this.doTrick(p, true, sw); }
+        // swipe πάνω στο κουμπί ΣΠΡΙΝΤ & ΚΟΛΠΟ: κόλπο προς εκείνη την κατεύθυνση
+        if (I.bgest && I.bgest.k === 'sprint' && I.bgest.v) { const g = I.bgest.v; SC.input.bgest = null; this.doTrick(p, true, g); }
         // ΚΙΝΗΣΗ: ο καλύτερος συμπαίκτης κάνει κίνηση στον χώρο πίσω από την άμυνα (μετά πάσα/κάθετη)
         if (pressed('sw') && !this.lockCtrl) this.callRun(p);
       } else if (att) {
@@ -2126,6 +2128,7 @@
       }
       T.stats.scorers.push({ name: sc ? sc.name : '—', min, own, assist: assist && assist.name, pro: sc && sc.isPro });
       this.lastScorer = T.side; this.state = 'goal'; this.timer = 4.4; this.scoringTeam = T;
+      this.lastGoal = { T, p: own ? null : sc, min, own, t: this.t };
       // τηλεοπτική επανάληψη του γκολ σε αργή κίνηση + κοντινό στον σκόρερ
       if (!this.demo && SC.settings.replay !== false && this.hist && this.hist.length > 30) {
         this.replay = { delay: 1.6, i: 0, speed: 0.6, start: Math.max(0, this.hist.length - 72), scorer: own ? null : sc, phase: 'wait', angle: Math.random() < 0.5 ? 'goal' : 'side' };
@@ -2133,7 +2136,8 @@
       }
       this.slow = 0.9; this.slowAcc = 0;
       this.celeb = own || !sc ? null : { p: sc, style: SC.pick(['kneel', 'plane', 'cheer', 'shh', 'ear', 'fist', 'dance']), t0: this.t, said: false, tx: clamp(sc.x + T.dir * 40, 20, PW - 20), ty: PH - 14 };
-      this.say('ΓΚΟΛ!', (sc ? (sc.num != null ? sc.num + ' ' : '') + SC.up(sc.name) : '') + (own ? ' (ΑΥΤ.)' : '') + '  ' + min + "'", 3.4, '#FF7A2F', true);
+      // με το τηλεοπτικό HUD το γκολ φαίνεται στην μπάρα πάνω αριστερά (με κάρτα)· το μεγάλο πανό μόνο χωρίς αυτό (2D/online θεατής)
+      if (!(SC.hud && SC.hud.hasMap && !this.guest)) this.say('ΓΚΟΛ!', (sc ? (sc.num != null ? sc.num + ' ' : '') + SC.up(sc.name) : '') + (own ? ' (ΑΥΤ.)' : '') + '  ' + min + "'", 3.4, '#FF7A2F', true);
       this.snd('goal'); this.shake = 6;
       this.chantT = 4.5;
       for (let i = 0; i < 90; i++) this.parts.push({ x: b.x, y: b.y, z: rand(8, 22), vx: rand(-80, 80), vy: rand(-80, 80), vz: rand(40, 140), g: 80, c: SC.pick([T.kit.shirt, T.kit.second, '#ffffff', '#FF7A2F', '#ffd23f']), life: rand(1.6, 3), sz: 0.6 });
@@ -2181,7 +2185,7 @@
     render(ctx, vw, vh) {
       const hum = this.human !== null;
       this.all().forEach((p) => {
-        p.marker = hum && p === this.ctrl && this.state !== 'goal' ? (p.isPro ? '#ffd23f' : '#FF7A2F') : null;
+        p.marker = hum && p === this.ctrl && this.state !== 'goal' ? (p.isPro ? '#ffd23f' : '#3ee6d4') : null;
         p.label = p.marker && (p.isPro || this.t - (this.swLabelT || -9) < 1.3) ? SC.up(p.name).slice(0, 12) : null;
         if (hum && this.state === 'play' && this.gkHolding() === p) { p.marker = '#ffd23f'; p.label = 'ΠΑΣΑ · ' + Math.max(0, Math.ceil(5 - (p.holdT || 0))); }
         if (hum && this.state === 'set' && this.sp && this.sp.taker === p && this.isHumanTeam(p.team)) { p.marker = '#ffd23f'; p.label = this.sp.kind === 'corner' ? 'ΚΟΡΝΕΡ' : 'ΠΛΑΓΙΟ'; }
@@ -2213,6 +2217,7 @@
     // μίνι χάρτης (το υπόλοιπο HUD είναι σε DOM: hud.js)
     renderHUD(ctx, vw, vh) {
       SC.hud && SC.hud.update(this);
+      if (SC.hud && SC.hud.hasMap) return;   // ο μίνι-χάρτης είναι στο HUD (κάτω στη μέση)
       const touch = SC.input.touch;
       const mw = 74, mh = Math.round((mw * PH) / PW), mx = vw - mw - 6, my = touch ? 34 : vh - mh - 6;
       ctx.fillStyle = 'rgba(11,11,14,0.55)'; ctx.beginPath(); ctx.roundRect(mx - 2, my - 2, mw + 4, mh + 4, 3); ctx.fill();
