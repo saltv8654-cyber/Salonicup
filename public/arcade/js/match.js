@@ -439,7 +439,7 @@
         let sp = 52 + a.pac * 0.2;
         const drain = 0.2 * (1.35 - a.sta / 100);
         const wantSprint = (I.sprint || I.autoSprint || pressing) && moving && p.stam > 0.02;
-        if (wantSprint) { sp = 76 + a.pac * 0.25; p.stam = Math.max(0, p.stam - DT * drain * (pressing && !I.sprint ? 0.6 : 1)); p.sprinting = true; }
+        if (wantSprint) { sp += (24 + a.pac * 0.05) * clamp(p.stam / 0.3, 0.35, 1); p.stam = Math.max(0, p.stam - DT * drain * (pressing && !I.sprint ? 0.6 : 1)); p.sprinting = true; }
         else { p.stam = Math.min(p.fit, p.stam + DT * 0.24); p.sprinting = false; }
         if (b.owner === p) sp *= 0.94;
         sp *= fitK;
@@ -555,6 +555,7 @@
       const vz = (zt + (GRAV / 2) * t * t) / t;
       this.release(p, (dx / d) * (d / t) * 1.04, (dy / d) * (d / t) * 1.04, vz);
       this.ball.shot = { team: T, by: p, tried: false };
+      this.ball.top = -0.9; // σκαφτό: κόντρα περιστροφή, «κάθεται» μετά το σκάσιμο
       p.pose = 'chip'; p.poseT = 0.26;
       T.stats.shots++; p.s.sh++;
       this.snd('kick', 0.3);
@@ -610,7 +611,8 @@
     }
     passError(p) {
       if (!p.attrs) return;
-      const e = rand(-1, 1) * (100 - p.attrs.pas) / (this.isHumanTeam(p.team) ? 2600 : 750), b = this.ball, c = Math.cos(e), s = Math.sin(e);
+      const b = this.ball, mult = 1 + this.pressure(p) * 1.6 + this.awk(p, b.vx, b.vy) * 1.4;
+      const e = rand(-1, 1) * (100 - p.attrs.pas) / (this.isHumanTeam(p.team) ? 2600 : 750) * mult, c = Math.cos(e), s = Math.sin(e);
       [b.vx, b.vy] = [b.vx * c - b.vy * s, b.vx * s + b.vy * c];
     }
 
@@ -674,6 +676,7 @@
       const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1;
       const vz = 75 + power * 75 + d * 0.06, tf = (2 * vz) / GRAV, sp = (d / tf) * 0.97;
       this.release(p, (dx / d) * sp, (dy / d) * sp, vz);
+      this.ball.top = -0.4;
       p.pose = 'long'; p.poseT = 0.32;
       const b = this.ball;
       if (q) { b.passTo = q; b.passFrom = p; b.lastPass = { p, t: this.t }; if (this.isHumanTeam(T) && !this.lockCtrl) { this.ctrl = q; this.switchCd = 0.6; } }
@@ -691,7 +694,7 @@
       if (o && o.team !== p.team && o.role !== 'gk') {
         const d = Math.min(dist(p.x, p.y, o.x, o.y), dist(p.x, p.y, b.x, b.y));
         if (d < 12 && o.immune <= 0) {
-          const ch = 0.55 + (p.attrs.def - 60) / 160 - (o.attrs.dri - 60) / 200 + (dist(p.x, p.y, b.x, b.y) < 7 ? 0.15 : 0) - (d > 9 ? 0.15 : 0);
+          const ch = 0.55 + (p.attrs.def - 60) / 160 - (o.attrs.dri - 60) / 200 + (dist(p.x, p.y, b.x, b.y) < 7 ? 0.15 : 0) - (d > 9 ? 0.15 : 0) - this.shield(o, p) * 1.6;
           if (Math.random() < ch) {
             o.state = 'stun'; o.st = 0.4; o.fallen = false; o.s.lost++;
             if (Math.random() < 0.55) this.take(p); else { this.release(p, p.fx * 70 + rand(-20, 20), p.fy * 70 + rand(-20, 20), 0); p.kickCd = 0.12; }
@@ -850,6 +853,12 @@
       p.sprinting = f > 1.05;
     }
 
+    // κοιτάει ένα σημείο (π.χ. τη μπάλα) ενώ κινείται: πλάγια ή πισωπατητά βήματα
+    face(p, x, y) { const dx = x - p.x, dy = y - p.y, l = Math.hypot(dx, dy); if (l > 1) { p.fx = dx / l; p.fy = dy / l; } }
+    // πίεση από αντιπάλους (0..1) και «άβολο» λάκτισμα όταν το σώμα δεν κοιτάει προς τον στόχο (0..1)
+    pressure(p) { let m = 0; this.other(p.team).players.forEach((o) => { if (o.state === 'ok') m = Math.max(m, clamp(1 - (dist(o.x, o.y, p.x, p.y) - 5) / 14, 0, 1)); }); return m; }
+    awk(p, dx, dy) { const l = Math.hypot(dx, dy) || 1; return clamp((0.3 - (p.yx * dx + p.yy * dy) / l) / 1.3, 0, 1); }
+
     formation(p, mode, f = 0.78) {
       const T = p.team, b = this.ball;
       const nb = T.dir > 0 ? b.x / PW : 1 - b.x / PW;
@@ -887,12 +896,18 @@
         if (T.chaser === p) {
           const d = dist(p.x, p.y, o.x, o.y);
           if (d > 11 && d < 20 && p.tackleCd <= 0 && Math.random() < DT * 0.9 * (T.r / 75)) { p.fx = (o.x - p.x) / d; p.fy = (o.y - p.y) / d; this.slide(p); return; }
+          if (d < 24 && d > 9) {
+            // jockey: στέκεται ανάμεσα στον κάτοχο και την εστία, κοιτάει τη μπάλα, πλάγια/πισωπατητά βήματα
+            const gx = this.ownX(T), gd = dist(o.x, o.y, gx, CY) || 1;
+            this.moveTo(p, o.x + ((gx - o.x) / gd) * 8 + o.vx * 0.15, o.y + ((CY - o.y) / gd) * 8 + o.vy * 0.15, 1.0);
+            return this.face(p, o.x, o.y);
+          }
           return this.moveTo(p, o.x + o.fx * 4, o.y + o.fy * 4, 1.15);
         }
-        if (T.cover === p) { const gx = this.ownX(T); return this.moveTo(p, lerp(o.x, gx, 0.35), lerp(o.y, CY, 0.35), 1.0); }
+        if (T.cover === p) { const gx = this.ownX(T); this.moveTo(p, lerp(o.x, gx, 0.35), lerp(o.y, CY, 0.35), 1.0); return this.face(p, o.x, o.y); }
         // μαρκάρισμα: ανάμεσα στον αντίπαλο και την εστία μας, λίγο προς τη μπάλα (κλείνει γραμμή πάσας)
         const q = T.marks && T.marks.get(p);
-        if (q) { const gx = this.ownX(T); const d = dist(q.x, q.y, gx, CY) || 1; return this.moveTo(p, q.x + ((gx - q.x) / d) * 10 + (o.x - q.x) * 0.18, q.y + ((CY - q.y) / d) * 10 + (o.y - q.y) * 0.18, 0.95); }
+        if (q) { const gx = this.ownX(T); const d = dist(q.x, q.y, gx, CY) || 1; this.moveTo(p, q.x + ((gx - q.x) / d) * 10 + (o.x - q.x) * 0.18, q.y + ((CY - q.y) / d) * 10 + (o.y - q.y) * 0.18, 0.95); if (Math.hypot(p.dx, p.dy) < 70) this.face(p, o.x, o.y); return; }
         return this.formation(p, -1);
       }
       // κίνηση «overlap»: ο κάτοχος είναι στο πλάι, ο συμπαίκτης από πίσω τον περνάει από έξω
@@ -977,7 +992,7 @@
     release(p, vx, vy, vz, keepZ, kind) {
       const b = this.ball;
       b.owner = null; b.vx = vx; b.vy = vy; b.vz = vz; b.z = keepZ ? b.z : vz > 0 ? 1 : 0;
-      b.lastTouch = p; b.passTo = null; b.passFrom = null; b.shot = null; b.aft = 0; b.curve = 0;
+      b.lastTouch = p; b.passTo = null; b.passFrom = null; b.shot = null; b.aft = 0; b.curve = 0; b.side = 0; b.sideT = 0; b.top = 0;
       p.kickCd = 0.3;
       if (p.state === 'ok' && p.pose !== 'header') { p.pose = kind === 'pass' ? 'pass' : 'kick'; p.poseT = 0.26; }
     }
@@ -1003,17 +1018,31 @@
 
     shoot(p, power, aimY, acc, fromAir, style) {
       const T = p.team, b = this.ball, gx = this.goalX(T);
-      acc = clamp(acc, 0.1, 1);
-      const ty = CY + aimY + rand(-1, 1) * (1 - acc) * 34;
+      let ty0 = CY + aimY;
+      // ακρίβεια/δύναμη ανάλογα με την πίεση των αντιπάλων και το αν το σώμα κοιτάει προς την εστία
+      const prs = this.pressure(p), awk = fromAir ? 0 : this.awk(p, gx - p.x, ty0 - p.y), cool = p.attrs ? p.attrs.dri / 200 : 0.3;
+      acc = clamp(acc - prs * 0.14 * (1 - cool) - awk * 0.2, 0.1, 1);
+      power *= 1 - awk * 0.18;
+      const ty = ty0 + rand(-1, 1) * (1 - acc) * 34;
       const z0 = fromAir ? b.z : 1;
-      const dx = gx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1;
+      let dx = gx - p.x, dy = ty - p.y;
+      const d = Math.hypot(dx, dy) || 1;
       const sp = 200 + power * 190 + (p.attrs ? (p.attrs.sho - 60) * 1.2 : 0) + (style === 'power' ? 35 : 0);
+      // πλασέ: φάλτσο — ξεκινάει λίγο πιο έξω και γυρίζει προς τη γωνία
+      let side = 0;
+      if (style === 'place' && !fromAir && d > 40) {
+        const th = 0.1 * Math.sign((ty - CY) || 1) * Math.sign(dx || 1), c = Math.cos(th), sn = Math.sin(th);
+        [dx, dy] = [dx * c - dy * sn, dx * sn + dy * c];
+        side = -Math.sign(th) * (2 * sp * sp * Math.sin(Math.abs(th))) / d;
+      }
       const tTo = Math.max(0.08, d / sp);
       const zt = style === 'place' ? rand(0.5, 6) : rand(2, BAR - 5) + (power > 0.93 ? rand(0, 16) : 0) + rand(-1, 1) * (1 - acc) * 9;
       const vz = clamp((zt - z0 + (GRAV / 2) * tTo * tTo) / tTo, fromAir ? -80 : 0, 170);
       this.release(p, (dx / d) * sp, (dy / d) * sp, vz, fromAir);
       if (!fromAir) b.z = vz > 0 ? 1 : 0;
       b.shot = { team: T, by: p, tried: false, t0: this.t, dip: style === 'power' ? 55 : power > 0.7 ? 25 : 0 };
+      b.top = style === 'power' ? 1 : power > 0.7 ? 0.5 : 0;
+      if (side) { b.side = side; b.sideT = (d / sp) * 1.15; }
       // διαφορετική κίνηση ανά είδος σουτ
       if (p.pose !== 'header') { p.pose = fromAir ? 'volley' : style === 'place' ? 'place' : 'kick'; p.poseT = 0.26; }
       T.stats.shots++; p.s.sh++;
@@ -1068,7 +1097,23 @@
         else if (p.state === 'dive') { p.st -= DT; p.vy *= 0.95; if (p.st <= 0) { p.state = 'rec'; p.st = 0.35; } }
         else {
           // επιτάχυνση με αδράνεια: γρήγορη απόκριση, φρενάρισμα στις απότομες αλλαγές κατεύθυνσης
-          const cur = Math.hypot(p.vx, p.vy), tgt = Math.hypot(p.dx, p.dy);
+          const cur = Math.hypot(p.vx, p.vy), tgt = Math.hypot(p.dx, p.dy), agi = p.agi || 1, carry = b.owner === p;
+          let ang = 0;
+          if (cur > 25 && tgt > 1) { ang = Math.atan2(p.dy, p.dx) - Math.atan2(p.vy, p.vx); ang = Math.atan2(Math.sin(ang), Math.cos(ang)); }
+          if (cur > 25 && (tgt <= 1 || Math.abs(ang) < 1.75)) {
+            // σε ταχύτητα: η κατεύθυνση αλλάζει σε τόξο (ορμή), όχι ακαριαία· όσο πιο γρήγορα τρέχει τόσο πιο ανοιχτή η στροφή
+            if (tgt > 1) {
+              const w = (11 - Math.min(cur, 110) * 0.06) * agi * (carry ? 0.88 : 1);
+              const r = clamp(ang, -w * DT, w * DT), c = Math.cos(r), sn = Math.sin(r);
+              const vx = p.vx * c - p.vy * sn; p.vy = p.vx * sn + p.vy * c; p.vx = vx;
+            }
+            // στην κλειστή στροφή χάνει λίγη ταχύτητα· επιτάχυνση/φρενάρισμα με όρια (φυσικό σταμάτημα)
+            const want = tgt * (1 - 0.3 * clamp((Math.abs(ang) - 0.5) / 1.2, 0, 1));
+            const up = (230 + (1 - Math.min(1, cur / 90)) * 160) * agi * (carry ? 0.85 : 1);
+            const down = (cur > 80 ? 340 : 440) * agi;
+            const ns = cur < want ? Math.min(want, cur + up * DT) : Math.max(want, cur - down * DT);
+            p.vx *= ns / cur; p.vy *= ns / cur;
+          } else {
           const dot = cur > 1 && tgt > 1 ? (p.vx * p.dx + p.vy * p.dy) / (cur * tgt) : 1;
           // προοδευτική επιτάχυνση (πιο γρήγορη από στάση), δυνατό φρενάρισμα, ευκινησία ανά παίκτη
           let acc = tgt > cur ? 230 + (1 - Math.min(1, cur / 90)) * 160 : 460;
@@ -1078,6 +1123,7 @@
           acc *= p.agi || 1;
           const ex = p.dx - p.vx, ey = p.dy - p.vy, el = Math.hypot(ex, ey);
           if (el > 0) { const k = Math.min(1, (acc * DT) / el); p.vx += ex * k; p.vy += ey * k; }
+          }
         }
         // κούραση μέσα στον αγώνα (για τις αλλαγές)
         const spd = Math.hypot(p.vx, p.vy), gm = (DT * 30) / this.halfLen;
@@ -1092,7 +1138,12 @@
       });
       for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
         const a = all[i], c = all[j], dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy);
-        if (d > 0.01 && d < 7) { const push = (7 - d) / 2; a.x -= (dx / d) * push; a.y -= (dy / d) * push; c.x += (dx / d) * push; c.y += (dy / d) * push; }
+        if (d > 0.01 && d < 7) {
+          // ο πιο δυνατός μετακινείται λιγότερο· η επαφή φρενάρει λίγο και τους δύο
+          const ma = 1 + (a.attrs ? a.attrs.str : 60) / 100, mc = 1 + (c.attrs ? c.attrs.str : 60) / 100, push = 7 - d, wa = mc / (ma + mc);
+          a.x -= (dx / d) * push * wa; a.y -= (dy / d) * push * wa; c.x += (dx / d) * push * (1 - wa); c.y += (dy / d) * push * (1 - wa);
+          if (d < 5.5 && a.team !== c.team) { a.vx *= 1 - 0.9 * DT * (1 - wa) * 2; a.vy *= 1 - 0.9 * DT * (1 - wa) * 2; c.vx *= 1 - 0.9 * DT * wa * 2; c.vy *= 1 - 0.9 * DT * wa * 2; }
+        }
       }
       this.anim();
     }
@@ -1107,7 +1158,10 @@
           const n = Math.hypot(p.yx, p.yy) || 1; p.yx /= n; p.yy /= n;
         }
         p.spd = sp / 62;
-        p.phase += (sp > 3 ? 4.2 + sp * 0.085 : 0) * DT;
+        // όταν κινείται αντίθετα από εκεί που κοιτάει (π.χ. αμυντικός που οπισθοχωρεί), τα πόδια πάνε ανάποδα
+        const fwd = sp > 3 ? (p.vx * p.yx + p.vy * p.yy) / sp : 1;
+        p.back = fwd < -0.35;
+        p.phase += (sp > 3 ? 4.2 + sp * 0.085 : 0) * DT * (p.back ? -0.85 : 1);
       });
     }
 
@@ -1152,6 +1206,7 @@
           // ο δικός σου παίκτης κρατάει πιο εύκολα τη μπάλα (ανάλογα με τη δυσκολία)
           if (this.ctrl === o) ch -= [0.07, 0.045, 0.02][SC.settings.diff ?? 1];
           if (o.attrs) ch -= (o.attrs.dri - 60) / 220;
+          ch -= this.shield(o, p);
           if (Math.random() < ch) {
             o.state = 'stun'; o.st = 0.45; o.fallen = false; o.s.lost++;
             this.take(p); T.stats.tackles++; p.s.tk++; this.snd('tackle');
@@ -1160,11 +1215,18 @@
       });
     }
 
+    // ο κάτοχος με την πλάτη στον αμυντικό «προστατεύει» τη μπάλα με το σώμα (ανάλογα με τη δύναμη)
+    shield(o, p) {
+      const d = dist(p.x, p.y, o.x, o.y) || 1, behind = -((p.x - o.x) * o.yx + (p.y - o.y) * o.yy) / d;
+      const so = o.attrs ? o.attrs.str : 60, sp = p.attrs ? p.attrs.str : 60;
+      return (behind > 0.3 ? 0.07 * behind * (0.5 + so / 100) : 0) + (so - sp) / 600;
+    }
+
     take(p) {
       const b = this.ball;
       if (b.passFrom && b.passFrom.team === p.team && b.passFrom !== p) { p.team.stats.passOk++; b.passFrom.s.po++; }
       if (b.lastPass && b.lastPass.p.team !== p.team) b.lastPass = null;
-      b.owner = p; b.passTo = null; b.passFrom = null; b.shot = null; b.lastTouch = p; b.z = p.role === 'gk' ? b.z : 0; b.vz = 0; b.aft = 0; b.curve = 0;
+      b.owner = p; b.passTo = null; b.passFrom = null; b.shot = null; b.lastTouch = p; b.z = p.role === 'gk' ? b.z : 0; b.vz = 0; b.aft = 0; b.curve = 0; b.side = 0; b.top = 0;
       b.dx = p.fx; b.dy = p.fy;
       // πρώτο άγγιγμα: όσο πιο γρήγορη η μπάλα και όσο λιγότερη τεχνική, τόσο πιο «βαρύ»
       const rel = Math.hypot(b.vx - p.vx, b.vy - p.vy);
@@ -1410,13 +1472,33 @@
         const ps = Math.hypot(p.vx, p.vy);
         // ο δικός σου παίκτης: «κολλημένη» μπάλα στο πόδι, όπως στο FIFA / ISS (μικρά αγγίγματα με τον ρυθμό του βήματος)
         if (this.isCtrl(p)) {
-          const run = clamp(ps / 90, 0, 1), off = 3.1 + run * 0.9 + (p.sprinting ? 1.3 : 0) + Math.max(0, Math.sin(p.phase || 0)) * run * 1.1;
-          const tx = p.x + p.fx * off, ty = p.y + p.fy * off + 0.5;
-          const k = p.state === 'ok' ? 0.5 : 0.2;
-          b.x += (tx - b.x) * k; b.y += (ty - b.y) * k; b.vx = p.vx; b.vy = p.vy;
+          // ντρίμπλα με αγγίγματα: η μπάλα κυλάει λίγο μπροστά και ο παίκτης την ξαναγγίζει στον ρυθμό του βήματος.
+          // Υποβοήθηση ώστε να μένει πάντα κοντά (εύκολος έλεγχος, όπως στο FIFA / ISS), καλύτερη με υψηλή ντρίμπλα.
+          const dri = p.attrs ? p.attrs.dri / 100 : 0.7, run = clamp(ps / 90, 0, 1), want = Math.hypot(p.dx, p.dy);
+          b.x += b.vx * DT; b.y += b.vy * DT;
+          b.vx *= 1 - 2 * DT; b.vy *= 1 - 2 * DT;
+          const dx = b.x - p.x, dy = b.y - p.y, d = Math.hypot(dx, dy);
+          const ahead = dx * p.fx + dy * p.fy, lat = -dx * p.fy + dy * p.fx;
+          p.touchCd = (p.touchCd || 0) - DT;
+          if (p.state !== 'ok' || (ps < 12 && want < 5)) {
+            // ακίνητος: σταματάει τη μπάλα μπροστά στο πόδι
+            const tx = p.x + p.fx * 3.2, ty = p.y + p.fy * 3.2 + 0.5;
+            b.vx += ((tx - b.x) * 10 - b.vx) * 0.4; b.vy += ((ty - b.y) * 10 - b.vy) * 0.4;
+          } else if (d < 10 && ((p.touchCd <= 0 && ahead < 3 + run * 2.5) || Math.abs(lat) > 2.2 || ahead < 1.2)) {
+            // άγγιγμα προς την κατεύθυνση του joystick (στις στροφές αμέσως)
+            const along = Math.max(0, p.vx * p.fx + p.vy * p.fy);
+            const sp = Math.max(along, want * 0.6) * (p.sprinting ? 1.22 : 1.12) + 5;
+            b.x += (p.x + p.fx * 3 - b.x) * 0.45; b.y += (p.y + p.fy * 3 + 0.5 - b.y) * 0.45;
+            b.vx = p.fx * sp; b.vy = p.fy * sp;
+            p.touchCd = (p.sprinting ? 0.3 : 0.2) * (1.15 - dri * 0.3);
+            if (!p.pose) { p.pose = 'touch'; p.poseT = 0.12; }
+          }
+          // υποβοήθηση: αν η μπάλα απομακρύνεται, ο παίκτης την «μαζεύει»
+          if (d > 4) { const k = (d - 4) * (4 + dri * 4) * DT; b.vx += (p.x + p.fx * 3.5 - b.x) * k; b.vy += (p.y + p.fy * 3.5 - b.y) * k; }
+          if (d > 8) { b.x = p.x + (dx / d) * 8; b.y = p.y + (dy / d) * 8; }
           if (this.walkIn(p)) return;
           b.x = clamp(b.x, 1, PW - 1); b.y = clamp(b.y, 1, PH - 1);
-          b.spin += ps * DT * 0.25;
+          b.spin += Math.hypot(b.vx, b.vy) * DT * 0.25;
           return;
         }
         // ντρίμπλα με πραγματική φυσική: η μπάλα κυλάει μόνη της και ο παίκτης την ξαναγγίζει
@@ -1462,14 +1544,29 @@
         b.aft -= DT;
         if (b.curve) { const v = Math.hypot(b.vx, b.vy) || 1; b.vx += (-b.vy / v) * b.curve * DT * 3; b.vy += (b.vx / v) * b.curve * DT * 3; }
       }
-      b.x += b.vx * DT; b.y += b.vy * DT;
-      let fr = 1.15;
-      if (b.z > 0 || b.vz > 0) {
-        b.vz -= (GRAV + (b.shot && b.shot.dip ? b.shot.dip : 0)) * DT; b.z += b.vz * DT; fr = 0.15;
-        // αναπήδηση: χάνει ύψος και λίγη ταχύτητα σε κάθε σκάσιμο (όπως σε αληθινό χορτάρι)
-        if (b.z <= 0) { b.z = 0; if (b.vz < -30) { b.vz = -b.vz * 0.48; b.vx *= 0.86; b.vy *= 0.86; } else b.vz = 0; }
+      // φάλτσο: πλάγια επιτάχυνση από την περιστροφή της μπάλας (φαινόμενο Magnus)
+      if (b.side) {
+        const v = Math.hypot(b.vx, b.vy) || 1, k = b.side * DT;
+        const vx = b.vx + (-b.vy / v) * k; b.vy += (b.vx / v) * k; b.vx = vx;
+        b.sideT = (b.sideT || 0) - DT;
+        if (b.sideT <= 0) { b.side *= 1 - (b.z > 0 ? 0.6 : 2.5) * DT; if (Math.abs(b.side) < 3) b.side = 0; }
       }
-      b.vx *= 1 - fr * DT; b.vy *= 1 - fr * DT;
+      b.x += b.vx * DT; b.y += b.vy * DT;
+      const v0 = Math.hypot(b.vx, b.vy);
+      if (b.z > 0 || b.vz > 0) {
+        b.vz -= (GRAV + (b.shot && b.shot.dip ? b.shot.dip : 0)) * DT; b.z += b.vz * DT;
+        // αντίσταση αέρα: μεγαλύτερη στις γρήγορες μπάλες
+        const k = 1 - (0.12 + 0.00045 * v0) * DT; b.vx *= k; b.vy *= k;
+        // αναπήδηση: χάνει ύψος και ταχύτητα σε κάθε σκάσιμο· η κόντρα περιστροφή (σκαφτό) τη φρενάρει, το topspin την κρατάει
+        if (b.z <= 0) {
+          b.z = 0;
+          if (b.vz < -30) { const t = b.top || 0, f = clamp(0.86 + t * 0.07, 0.74, 0.93); b.vz = -b.vz * (0.48 - t * 0.04); b.vx *= f; b.vy *= f; b.top = t * 0.55; this.snd('bounce', Math.min(1, -b.vz / 160)); }
+          else b.vz = 0;
+        }
+      } else if (v0 > 0) {
+        // κύλιση στο χορτάρι: τριβή κύλισης + μικρή σταθερή αντίσταση (η μπάλα σταματάει φυσικά, όχι «ατελείωτα»)
+        const k = Math.max(0, 1 - 0.95 * DT - (16 * DT) / v0); b.vx *= k; b.vy *= k;
+      }
       const sp = Math.hypot(b.vx, b.vy);
       if (sp < 3 && b.z === 0) { b.vx = b.vy = 0; }
       b.spin += sp * DT * 0.25;
@@ -1503,7 +1600,7 @@
         const dx = b.x - ex, dy = b.y - py, d = Math.hypot(dx, dy);
         if (d < 3 && d > 0) {
           const nx = dx / d, ny = dy / d, vn = b.vx * nx + b.vy * ny;
-          if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; b.vx *= 0.7; b.vy *= 0.7; b.x = ex + nx * 3; b.y = py + ny * 3; this.snd('post'); this.snd('ooh'); this.say('ΔΟΚΑΡΙ!', '', 1, '#ffffff'); this.shake = 3; }
+          if (vn < 0) { const e = rand(0.55, 0.8); b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; b.vx *= e; b.vy *= e; if (b.z > 0) b.vz += rand(-10, 25); b.side = -(b.side || 0) * 0.3; b.top = 0; b.x = ex + nx * 3; b.y = py + ny * 3; this.snd('post'); this.snd('ooh'); this.say('ΔΟΚΑΡΙ!', '', 1, '#ffffff'); this.shake = 3; }
         }
       }));
       // γραμμή τέρματος
@@ -1512,10 +1609,15 @@
         if (!crossed) return;
         const t = (ex - ox) / (b.x - ox || 1), yc = oy + (b.y - oy) * t;
         const inMouth = Math.abs(yc - CY) < GH - 1;
-        if (inMouth && b.z < BAR) return this.goal(ex);
-        if (inMouth && b.z < BAR + 4) {
-          b.x = ex === 0 ? 1 : PW - 1; b.vx *= -0.5; b.vz = Math.abs(b.vz) * 0.3 + 25;
-          this.snd('post'); this.snd('ooh'); this.say('ΟΡΙΖΟΝΤΙΟ!', '', 1); this.shake = 3; return;
+        if (inMouth && b.z < BAR - 1.5) return this.goal(ex);
+        if (inMouth && b.z < BAR + 2.5) {
+          // οριζόντιο: από κάτω η μπάλα σκάει προς τα κάτω (μπορεί να μπει), από πάνω φεύγει ψηλά/έξω
+          this.snd('post'); this.shake = 3; b.side = 0; b.top = 0;
+          if (b.z < BAR + 0.5) {
+            if (Math.random() < 0.5) { this.say('ΔΟΚΑΡΙ ΚΑΙ ΜΕΣΑ!', '', 1); b.vz = -Math.abs(b.vz) * 0.4 - 40; return this.goal(ex); }
+            b.x = ex === 0 ? 1 : PW - 1; b.vx *= -rand(0.3, 0.5); b.vy *= 0.8; b.vz = -Math.abs(b.vz) * 0.4 - 30; b.z = BAR - 2;
+          } else { b.x = ex === 0 ? 1 : PW - 1; b.vx *= -rand(0.3, 0.45); b.vz = Math.abs(b.vz) * 0.5 + 30; b.z = BAR + 3; }
+          this.snd('ooh'); this.say('ΟΡΙΖΟΝΤΙΟ!', '', 1); return;
         }
         this.out(ex);
       });
