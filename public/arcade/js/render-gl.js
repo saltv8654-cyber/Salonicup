@@ -678,7 +678,7 @@
         const TL = new THREE.TextureLoader();
         const ld = (u) => { const t = TL.load(u); t.anisotropy = 4; t.flipY = false; return t; };
         HUM.meta = meta;
-        HUM.tex = { body: ld('models/body.jpg'), eye: ld('models/eye.jpg'), hair: ld('models/hair.jpg') };
+        HUM.tex = { body: ld('models/body.jpg'), bodyN: ld('models/body_n.jpg'), eye: ld('models/eye.jpg'), hair: ld('models/hair.jpg') };
         const arr = (d) => { const T = { float32: Float32Array, uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array }[d.t]; return new T(bin, d.o, d.n); };
         const mk = (p, skinned) => {
           const g = new THREE.BufferGeometry();
@@ -900,6 +900,22 @@
     x.font = '600 17px "Roboto Condensed", sans-serif'; x.globalAlpha = 0.85; x.fillText('8 X 8  ·  THESSALONIKI', 128, 186); x.globalAlpha = 1;
     const t = tex(c); texCache.set(k, t); return t;
   }
+  // φως περιβάλλοντος για τους παίκτες (PBR): ουρανός από πάνω, χορτάρι από κάτω, κερκίδα στον ορίζοντα
+  let ENV = null;
+  function playerEnv() {
+    const R = renderer || GL._pvR; if (!R) return null;
+    const day = GL.isDay(), key = day ? 'd' : 'n';
+    if (ENV && ENV.key === key) return ENV.tex;
+    const sc = new THREE.Scene(), g = new THREE.SphereGeometry(10, 32, 16);
+    const c = canvas(16, 256), x = c.getContext('2d'), gr = x.createLinearGradient(0, 0, 0, 256);
+    if (day) { gr.addColorStop(0, '#7fb2e8'); gr.addColorStop(0.42, '#dfeaf5'); gr.addColorStop(0.5, '#6a5a50'); gr.addColorStop(0.56, '#5d6a4c'); gr.addColorStop(1, '#3d4a32'); }
+    else { gr.addColorStop(0, '#0a0d16'); gr.addColorStop(0.4, '#6a6f80'); gr.addColorStop(0.5, '#2a2c34'); gr.addColorStop(0.56, '#1d3a20'); gr.addColorStop(1, '#0f2412'); }
+    x.fillStyle = gr; x.fillRect(0, 0, 16, 256);
+    const t = new THREE.CanvasTexture(c);
+    sc.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide })));
+    const pm = new THREE.PMREMGenerator(R); const rt = pm.fromScene(sc, 0.02); pm.dispose(); g.dispose(); t.dispose();
+    ENV = { key, tex: rt.texture }; return ENV.tex;
+  }
   function kitMat(o, opt = {}) {
     const kit = o.kit || {}, look = o.look || {}, D = HUM.meta.decal;
     const sec = kit.second && kit.second !== '#111318' ? kit.second : SC.shade(kit.shirt || '#888', -0.35);
@@ -913,14 +929,18 @@
       uPat: { value: kit.gk ? 0 : PAT[kit.pat] || 0 }, uGK: { value: kit.gk ? 1 : 0 }, uHasNum: { value: hasNum ? 1 : 0 },
       uNum: { value: hasNum ? backTex(o.num, o.name, light ? '#15161c' : '#ffffff') : HUM.tex.eye }, uDec: { value: new THREE.Vector4(D.x0, D.x1, D.y0, D.y1) },
       uFront: { value: o.team ? frontTex(hasNum ? o.num : null, o.team, light ? '#15161c' : '#ffffff', kit) : HUM.tex.eye }, uHasFront: { value: o.team ? 1 : 0 },
+      uHair: { value: new THREE.Color(look.hair || '#2a1d14') }, uScalp: { value: o.team && look.style !== 2 && look.style !== 4 ? 1 : 0 }, uStub: { value: o.team && !look.beard && ((o.num || 0) % 3 !== 0) ? 1 : 0 },
       uCloth: { value: opt.cloth ? 1 : 0 }, uSlim: { value: opt.slim || 1 }, uSlimZ: { value: opt.slimZ || 1 },
     };
-    const m = new THREE.MeshPhongMaterial({ map: HUM.tex.body, shininess: 12, specular: new THREE.Color('#151515') });
+    // ΥΨΗΛΗ/ULTRA: ρεαλιστικό υλικό (PBR) με ανάγλυφο δέρματος/μυών και ανακλάσεις περιβάλλοντος· αλλιώς το ελαφρύ Phong
+    const pbr = (GL.q === 'high' || GL.q === 'ultra' || !renderer) && HUM.tex.bodyN;
+    const m = pbr ? new THREE.MeshStandardMaterial({ map: HUM.tex.body, normalMap: HUM.tex.bodyN, normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.6, metalness: 0, envMap: playerEnv(), envMapIntensity: GL.isDay() ? 0.55 : 0.35 })
+      : new THREE.MeshPhongMaterial({ map: HUM.tex.body, shininess: 12, specular: new THREE.Color('#151515') });
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
       sh.vertexShader = 'attribute vec4 aR1;\nattribute vec2 aR2;\nvarying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nvarying vec3 vBindN;\nuniform float uSlim, uSlimZ;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvR1 = aR1; vR2 = aR2; vBind = position; vBindN = normal;\n{ float fx = 1.0 - smoothstep(0.16, 0.27, abs(transformed.x)); transformed.x *= mix(1.0, uSlim, fx); transformed.z = (transformed.z + 0.03) * uSlimZ - 0.03; }');
-      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nvarying vec3 vBindN;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin;\nuniform float uPat, uGK, uHasNum, uCloth, uHasFront;\nuniform sampler2D uNum, uFront;\nuniform vec4 uDec;\nfloat gRim = 0.0;\n' +
-        sh.fragmentShader.replace('#include <lights_fragment_begin>', `{ vec3 nV = normalize(normal); vec3 vV = normalize(vViewPosition); float fr = pow(1.0 - clamp(dot(nV, vV), 0.0, 1.0), 2.6); totalEmissiveRadiance += diffuseColor.rgb * fr * gRim; }
+      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nvarying vec3 vBindN;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin, uHair;\nuniform float uPat, uGK, uHasNum, uCloth, uHasFront, uScalp, uStub;\nuniform sampler2D uNum, uFront;\nuniform vec4 uDec;\nfloat gRim = 0.0;\nfloat gRough = 0.6;\nfloat gNs = 1.0;\n' +
+        sh.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef USE_NORMALMAP\nroughnessFactor = gRough;\n#endif').replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_NORMALMAP\nnormal = normalize(mix(geometryNormal, normal, gNs));\n#endif').replace('#include <lights_fragment_begin>', `{ vec3 nV = normalize(normal); vec3 vV = normalize(vViewPosition); float fr = pow(1.0 - clamp(dot(nV, vV), 0.0, 1.0), 2.6); totalEmissiveRadiance += diffuseColor.rgb * fr * gRim; }
         #include <lights_fragment_begin>`).replace('#include <map_fragment>', `#include <map_fragment>
         {
           float sk = 1.0 - vR1.x - vR1.y - vR1.z - vR1.w - vR2.x - vR2.y;
@@ -962,26 +982,26 @@
             // γιακάς: λωρίδα στο δεύτερο χρώμα όπου η φανέλα τελειώνει στον λαιμό
             float col = smoothstep(1.44, 1.47, vBind.y) * (1.0 - smoothstep(1.52, 1.56, vBind.y)) * step(abs(vBind.x), 0.12);
             c = mix(c, uSec, col * 0.9);
-            gRim = 0.2;
+            gRim = 0.2; gRough = 0.82; gNs = 0.3;
             diffuseColor.rgb = c * (0.78 + 0.2 * smoothstep(0.1, 0.6, L));
           } else if (r == 2.0) {
             // σορτσάκι: ρίγα στο πλάι και πτυχές
             vec3 c = mix(uShorts, uSec == uShorts ? uShirt : uSec, smoothstep(0.88, 0.96, abs(vBindN.x)) * 0.9);
             float fold = sin(vBind.y * 55.0 + vBind.x * 30.0); c *= 1.0 - 0.05 * fold * fold;
-            gRim = 0.18; diffuseColor.rgb = c * (0.82 + 0.18 * smoothstep(0.1, 0.6, L));
+            gRim = 0.18; gRough = 0.75; gNs = 0.3; diffuseColor.rgb = c * (0.82 + 0.18 * smoothstep(0.1, 0.6, L));
           } else if (r == 3.0) {
             // κάλτσες: ρίγα στην κορυφή και ελαστικές «νευρώσεις»
             vec3 c = uSocks;
             float band = smoothstep(0.405, 0.415, vBind.y) * (1.0 - smoothstep(0.44, 0.45, vBind.y));
             c = mix(c, uSocks == uShirt ? uSec : uShirt, band * 0.9);
             float rib = sin(atan(vBindN.z, vBindN.x) * 28.0); c *= 1.0 - 0.06 * rib * rib;
-            gRim = 0.15; diffuseColor.rgb = c;
+            gRim = 0.15; gRough = 0.92; gNs = 0.3; diffuseColor.rgb = c;
           } else if (r == 4.0) {
             // παπούτσια: σόλα, λαμπερό δέρμα, ρίγα στο πλάι
             vec3 c = uBoots;
             c = mix(c, vec3(0.92), (1.0 - smoothstep(0.018, 0.03, vBind.y)) * 0.85);
             c = mix(c, vec3(0.97), smoothstep(0.8, 0.9, abs(vBindN.x)) * step(0.035, vBind.y) * (1.0 - step(0.07, vBind.y)) * 0.8);
-            gRim = 0.3; diffuseColor.rgb = c;
+            gRim = 0.3; gRough = 0.32; gNs = 0.2; diffuseColor.rgb = c;
           }
           else if (r == 6.0 && uGK > 0.5) diffuseColor.rgb = vec3(0.95);
           else {
@@ -1000,13 +1020,32 @@
               // μάγουλα: λίγο κόκκινο
               float ch = length(vec2((ax - 0.05) / 0.025, (vBind.y - 1.645) / 0.022)); c = mix(c, c * vec3(1.08, 0.94, 0.92), (1.0 - smoothstep(0.3, 1.0, ch)) * 0.6);
             }
+            // κοντά μαλλιά «φέιντ» ζωγραφισμένα στο κρανίο (πιο αληθινά από τα «αγκαθωτά» πλέγματα)
+            if (uScalp > 0.5 && vBind.y > 1.6) {
+              float hl = mix(1.645, 1.748, smoothstep(-0.07, 0.085, vBind.z));
+              float side = smoothstep(0.045, 0.085, abs(vBind.x)) * smoothstep(-0.02, 0.06, vBind.z);
+              hl = mix(hl, 1.712, side * 0.8);
+              float amt = smoothstep(hl - 0.004, hl + 0.012, vBind.y);
+              float fade = mix(0.55, 1.0, smoothstep(hl + 0.01, hl + 0.05, vBind.y));
+              float grain = fract(sin(dot(floor(vBind.xz * 900.0 + vBind.y * 300.0), vec2(12.9898, 78.233))) * 43758.5453);
+              vec3 hc = uHair * (0.75 + 0.35 * grain);
+              c = mix(c, hc, amt * fade * 0.95);
+            }
+            // γένια «3 ημερών» στο σαγόνι
+            if (uStub > 0.5 && vBind.z > 0.02 && vBind.y > 1.565 && vBind.y < 1.64) {
+              float ax2 = abs(vBind.x);
+              float jaw = (1.0 - smoothstep(1.625, 1.64, vBind.y)) * smoothstep(1.565, 1.58, vBind.y) * (1.0 - smoothstep(0.06, 0.075, ax2));
+              float notLip = 1.0 - (1.0 - smoothstep(0.02, 0.03, ax2)) * smoothstep(1.598, 1.602, vBind.y) * (1.0 - smoothstep(1.625, 1.63, vBind.y));
+              float gr2 = fract(sin(dot(floor(vBind.xy * 1200.0), vec2(12.9898, 78.233))) * 43758.5453);
+              c = mix(c, uHair * 0.9, jaw * notLip * (0.18 + 0.14 * gr2));
+            }
             // δέρμα: θερμότερο στα σκοτεινά σημεία (υποδόρια σκέδαση)
             c *= vec3(1.03, 0.99, 0.96);
-            diffuseColor.rgb = c; gRim = 0.16;
+            diffuseColor.rgb = c; gRim = 0.16; gRough = vBind.y > 1.55 ? 0.48 : 0.56; gNs = 1.0;
           }
         }`);
     };
-    m.customProgramCacheKey = () => 'sca-kit';
+    m.customProgramCacheKey = () => 'sca-kit' + (pbr ? '-pbr' : '');
     return m;
   }
   const HAIRS3 = ['Hair_SimpleParted', 'Hair_Buzzed', 'Hair_Long', 'Hair_SimpleParted', 'Hair_Long'];
@@ -1038,7 +1077,9 @@
     const att = (k, mat) => { const x = new THREE.Mesh(H.geo[k], mat); x.castShadow = true; x.frustumCulled = false; head.add(x); return x; };
     att('eyes', new THREE.MeshPhongMaterial({ map: H.tex.eye, shininess: 90, specular: new THREE.Color('#9a9a9a'), emissive: new THREE.Color('#2a2a2a'), emissiveMap: H.tex.eye }));
     att('brows', hairM);
-    if (!(look.style === 1 && !look.beard && o.team)) att(HAIRS3[look.style || 0] || 'Hair_SimpleParted', hairM);
+    const st3 = look.style || 0;
+    if (o.team && (st3 === 0 || st3 === 3)) att('Hair_Buzzed', hairM);
+    else if (!(st3 === 1 && o.team)) att(HAIRS3[st3] || 'Hair_SimpleParted', hairM);
     if (look.beard) att('Hair_Beard', hairM);
     const shadow = blob(); shadow.material.opacity = 0.55;
     const root = new THREE.Group(); root.add(g); root.add(shadow);
