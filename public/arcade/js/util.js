@@ -36,7 +36,15 @@ window.SC = window.SC || {};
     del(k) { try { localStorage.removeItem('sca_' + k); } catch (e) {} },
   };
 
-  SC.settings = Object.assign({ half: 120, diff: 1, sound: true, ctrl: 'simple', autoSprint: true, gfx: '2d', gq: 'high', full: true, replay: true, cam: 'tv' }, SC.store.get('settings', {}));
+  // προεπιλογές: 3D στην ULTRA (πέφτει μόνη της αν η συσκευή δεν τα βγάζει πέρα), δυναμική κάμερα, εύκολο επίπεδο, όλα ΝΑΙ
+  const DEFS = { half: 120, diff: 0, sound: true, ctrl: 'simple', autoSprint: true, gfx: '3d', gq: 'ultra', full: true, replay: true, cam: 'dyn' };
+  SC.settings = Object.assign({}, DEFS, SC.store.get('settings', {}));
+  // μία φορά: οι νέες προεπιλογές εφαρμόζονται και σε όσους είχαν ήδη αποθηκευμένες ρυθμίσεις (μετά αλλάζουν ελεύθερα)
+  if ((SC.settings.sv || 0) < 2) {
+    ['diff', 'sound', 'autoSprint', 'gfx', 'gq', 'full', 'replay', 'cam'].forEach((k) => (SC.settings[k] = DEFS[k]));
+    SC.settings.sv = 2;
+    SC.store.set('settings', SC.settings);
+  }
   SC.saveSettings = () => SC.store.set('settings', SC.settings);
 
   // ---- Δεδομένα ομάδων ----

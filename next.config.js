@@ -31,6 +31,9 @@ module.exports = {
     return [
       { source: '/arcade', headers: sec },
       { source: '/arcade/:path*', headers: sec },
+      // caching: η βιβλιοθήκη 3D δεν αλλάζει ποτέ, τα 3D μοντέλα/κινήσεις σπάνια (ανανέωση στο παρασκήνιο)
+      { source: '/arcade/js/three.min.js', headers: [{ key: 'Cache-Control', value: 'public, max-age=2592000' }] },
+      { source: '/arcade/models/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=3600, stale-while-revalidate=604800' }] },
     ]
   },
   async rewrites() {

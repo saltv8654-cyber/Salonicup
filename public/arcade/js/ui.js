@@ -532,7 +532,7 @@
       <h4>ΧΕΙΡΙΣΜΟΣ</h4><div class="tabs">${opt('ctrl', 'simple', 'ΑΠΛΟΣ (2 ΚΟΥΜΠΙΑ)')}${opt('ctrl', 'full', 'ΠΛΗΡΗΣ (4 ΚΟΥΜΠΙΑ)')}</div>
       <p class="note" style="text-align:left;margin:0">Απλός: ΠΑΣΑ (κράτημα = κάθετη) και ΣΟΥΤ στην επίθεση, ΚΛΕΨΙΜΟ (κράτημα = πίεση) και ΤΑΚΛΙΝ στην άμυνα.</p>
       <h4>ΓΡΑΦΙΚΑ</h4><div class="tabs">${opt('gfx', '2d', '2D ΚΛΑΣΙΚΑ')}${opt('gfx', '3d', '3D NEON')}</div>
-      ${S.gfx === '3d' ? `<h4>ΠΟΙΟΤΗΤΑ 3D</h4><div class="tabs">${opt('gq', 'high', 'ΥΨΗΛΗ')}${opt('gq', 'low', 'ΧΑΜΗΛΗ')}</div><h4>ΚΑΜΕΡΑ 3D</h4><div class="tabs">${opt('cam', 'tv', 'ΤΗΛΕΟΠΤΙΚΗ')}${opt('cam', 'wide', 'ΠΛΑΤΙΑ')}${opt('cam', 'dyn', 'ΔΥΝΑΜΙΚΗ')}</div>` : ''}
+      ${S.gfx === '3d' ? `<h4>ΠΟΙΟΤΗΤΑ 3D</h4><div class="tabs">${opt('gq', 'low', 'ΧΑΜΗΛΗ')}${opt('gq', 'med', 'ΜΕΣΑΙΑ')}${opt('gq', 'high', 'ΥΨΗΛΗ')}${opt('gq', 'ultra', 'ULTRA')}</div><p class="note" style="text-align:left;margin:0">ΧΑΜΗΛΗ: παλιά κινητά · ΜΕΣΑΙΑ: τα περισσότερα κινητά · ΥΨΗΛΗ: δυνατά κινητά/υπολογιστές (σκιές) · ULTRA: υπολογιστής με καλή κάρτα γραφικών. Αν το παιχνίδι «κολλάει», η ποιότητα πέφτει μόνη της.</p><h4>ΚΑΜΕΡΑ 3D</h4><div class="tabs">${opt('cam', 'tv', 'ΤΗΛΕΟΠΤΙΚΗ')}${opt('cam', 'wide', 'ΠΛΑΤΙΑ')}${opt('cam', 'dyn', 'ΔΥΝΑΜΙΚΗ')}</div>` : ''}
       <h4>ΑΥΤΟΜΑΤΟ ΣΠΡΙΝΤ (JOYSTICK ΤΕΡΜΑ ΣΤΗΝ ΑΚΡΗ)</h4><div class="tabs">${opt('autoSprint', true, 'ΝΑΙ')}${opt('autoSprint', false, 'ΟΧΙ')}</div>
       <h4>ΔΥΣΚΟΛΙΑ</h4><div class="tabs">${opt('diff', 0, 'ΕΥΚΟΛΟ')}${opt('diff', 1, 'ΚΑΝΟΝΙΚΟ')}${opt('diff', 2, 'ΔΥΣΚΟΛΟ')}</div>
       <h4>ΗΧΟΣ</h4><div class="tabs">${opt('sound', true, 'ΝΑΙ')}${opt('sound', false, 'ΟΧΙ')}</div>
