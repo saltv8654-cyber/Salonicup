@@ -474,7 +474,7 @@
       const c = A.clips[k], raw = atob(c.q), i16 = new Int16Array(raw.length / 2);
       for (let i = 0; i < i16.length; i++) i16[i] = raw.charCodeAt(i * 2) | (raw.charCodeAt(i * 2 + 1) << 8);
       const q = new Float32Array(i16.length); for (let i = 0; i < q.length; i++) q[i] = i16[i] / 32767;
-      HUM.clips[k] = { n: c.n, T: c.T, hit: c.hit, dy: Float32Array.from(c.dy), q, nb };
+      HUM.clips[k] = { n: c.n, T: c.T, hit: c.hit, foot: c.foot, dy: Float32Array.from(c.dy), q, nb };
     });
   }
   // δείγμα κίνησης τη στιγμή t (γραμμική ανάμειξη καρέ) → out: τετράδες ανά κόκαλο, επιστρέφει ύψος λεκάνης
@@ -499,15 +499,26 @@
   // ποια κίνηση για κάθε ενέργεια του παιχνιδιού: [κίνηση, από πότε ξεκινάει (πριν την επαφή), ταχύτητα, διάρκεια]
   function actionFor(o, pose) {
     const C = HUM.clips, run = (o.spd || 0) > 0.55;
-    const at = (k, lead, rate, dur) => (C[k] ? { k, t: Math.max(0, C[k].hit - lead), rate, end: Math.min(C[k].T, Math.max(0, C[k].hit - lead) + dur * rate) } : null);
+    // σωστό πόδι: αν η κίνηση είναι με το άλλο πόδι, παίρνει την «καθρεφτισμένη» εκδοχή της
+    const vf = (k) => (C[k] && C[k + 'M'] && C[k].foot !== (o.kfoot || 'r') ? k + 'M' : k);
+    const at = (k0, lead, rate, dur) => { const k = vf(k0); return C[k] ? { k, t: Math.max(0, C[k].hit - lead), rate, end: Math.min(C[k].T, Math.max(0, C[k].hit - lead) + dur * rate) } : null; };
     switch (pose) {
       case 'kick': case 'volley': return at('strike', 0.1, 1.2, 0.8);
       case 'place': case 'chip': case 'pass': return at('strike', 0.08, 1.35, 0.65);
       case 'long': return at('penalty', 0.14, 1.25, 0.8);
+      // προετοιμασία: πόδι πίσω και «κρατάει» μέχρι το σουτ
+      case 'windup': { const k = vf('strike'); return C[k] ? { k, t: Math.max(0, C[k].hit - 0.34), rate: 0.9, end: C[k].hit - 0.1, hold: true } : null; }
+      case 'getup': return C.standUp ? { k: 'standUp', t: 0.25, rate: 2.4, end: 1.6 } : null;
+      case 'gkthrow': return C.gkPass ? { k: 'gkPass', t: Math.max(0, C.gkPass.hit - 0.3), rate: 1.4, end: C.gkPass.hit + 0.5 } : null;
+      case 'gkkick': return C.gkDropKick ? { k: 'gkDropKick', t: C.gkDropKick.hit - 0.55, rate: 1.5, end: C.gkDropKick.hit + 0.6 } : null;
       case 'header': case 'jump': return at('header', 0.28, 1.2, 0.85);
       case 'slide': return C.tackle3 ? { k: 'tackle3', t: 0.45, rate: 1.5, end: 1.9 } : null;
       case 'fall': return C.trip ? { k: 'trip', t: 0.35, rate: 1.3, end: 1.45 } : null;
-      case 'dive': { const k = (o.diveDir || 1) > 0 ? 'gkDiveM' : 'gkDive'; return C[k] ? { k, t: 0.55, rate: 1.7, end: 2.2 } : null; }
+      case 'dive': {
+        // δύο διαφορετικές βουτιές για κάθε πλευρά (ποικιλία)
+        const alt = Math.random() < 0.5, k = (o.diveDir || 1) > 0 ? (alt && C.gkDive2 ? 'gkDive2' : 'gkDiveM') : (alt && C.gkDive2M ? 'gkDive2M' : 'gkDive');
+        return C[k] ? { k, t: 0.55, rate: 1.7, end: 2.2 } : null;
+      }
       case 'punch': return C.gkBlock ? { k: 'gkBlock', t: 0.6, rate: 1.6, end: 1.7 } : null;
       default: return null;
     }
@@ -533,11 +544,31 @@
     M.it = (M.it || Math.random() * 3) + M.dt;
     let dy = sampleClip(idle, M.it, M.qa, true);
     const wj = Math.min(1, Math.max(0, ((o.spd || 0) - 0.06) / 0.3));
-    if (wj > 0) { const d2 = sampleClip(jog, ((o.phase || 0) / (Math.PI * 2)) * jog.T, M.qb, true); mixQ(M.qa, M.qb, wj, M.qa); dy = dy * (1 - wj) + d2 * wj; }
+    // φάση βήματος πάντα θετική (η κίνηση προς τα πίσω έχει δική της κίνηση)
+    M.ph = (M.ph || 0) + Math.abs((o.phase || 0) - (M.lph ?? (o.phase || 0))); M.lph = o.phase || 0;
+    if (wj > 0) {
+      // κατεύθυνση κίνησης σε σχέση με το πού κοιτάει: μπροστά / πίσω / πλάγια (με ομαλή ανάμειξη)
+      // ταχύτητα από τη μετακίνηση (δουλεύει και στην επανάληψη και στο online)
+      if (M.dt > 0 && M.px !== undefined) { const k = Math.min(1, M.dt * 10); M.mvx = (M.mvx || 0) + ((o.x - M.px) / M.dt - (M.mvx || 0)) * k; M.mvy = (M.mvy || 0) + ((o.y - M.py) / M.dt - (M.mvy || 0)) * k; }
+      const mvx = M.mvx || 0, mvy = M.mvy || 0, vv = Math.hypot(mvx, mvy), v = vv || 1, yx = o.yx ?? 1, yy = o.yy ?? 0;
+      const c = (mvx * yx + mvy * yy) / v, sd = (yx * mvy - yy * mvx) / v;
+      const cyc = M.ph / (Math.PI * 2);
+      let d2 = sampleClip(jog, cyc * jog.T, M.qb, true);
+      if (!gk && vv > 8 && c < 0.7 && C.jogBack && C.strafeL && C.strafeR) {
+        // σταθμισμένος μέσος όρος: μπροστά (jog) + πλάγια (strafe) + πίσω (jogBack)
+        const wf = Math.max(0, c), wb = Math.max(0, -c), ws = Math.abs(sd);
+        let W = wf;
+        const add = (clip, w) => { if (w < 0.04) return; const dd = sampleClip(clip, cyc * clip.T, M.qc, true); const k = w / (W + w); mixQ(M.qb, M.qc, k, M.qb); d2 = d2 * (1 - k) + dd * k; W += w; };
+        add(sd > 0 ? C.strafeR : C.strafeL, ws); add(C.jogBack, wb);
+      }
+      mixQ(M.qa, M.qb, wj, M.qa); dy = dy * (1 - wj) + d2 * wj;
+    }
+    M.px = o.x; M.py = o.y;
     // ενέργεια (σουτ, κεφαλιά, τάκλιν, βουτιά…)
     if (M.act) {
       const a = M.act, c = C[a.k];
       a.t += M.dt * a.rate;
+      if (a.hold && pose === M.lastPose && a.t > a.end - 0.02) a.t = a.end - 0.02;
       const left = a.end - a.t;
       M.actW = left <= 0 ? 0 : Math.min(1, (M.actW || 0) + M.dt / 0.07, left / 0.22);
       if (left <= 0) M.act = null;

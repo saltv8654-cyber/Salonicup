@@ -124,6 +124,7 @@
           ${stars(t.r)}
           <div class="tovr"><b>${teamOvr}</b><small>ΣΥΝΟΛΟ ΠΕΝΤΑΔΑΣ</small></div>
           ${me ? '<em class="you">ΕΣΥ</em>' : '<em class="cpu">CPU</em>'}
+          ${(() => { const c = me ? SC.TACTICS.mine() : SC.TACTICS.cpu(t), nm = SC.TACTICS.STYLES[c.style].n; return me ? `<div class="chips tacpre">${btn('tf', 'ΣΧΗΜΑ ' + c.form)}${btn('ts', nm)}</div>` : `<p class="tacline">${c.form} · ${nm}</p>`; })()}
           ${card}
           ${me ? `<h4 class="luh">ΑΡΧΙΚΗ ΠΕΝΤΑΔΑ</h4><div class="lus">${list.slice(0, 5).map(row).join('')}</div>${list.length > 5 ? `<h4 class="luh">ΠΑΓΚΟΣ</h4><div class="lus">${list.slice(5).map((p, k) => row(p, k + 5)).join('')}</div>` : ''}`
             : `<ol class="lineup">${list.slice(0, 5).map(row).join('')}</ol>`}
@@ -136,6 +137,12 @@
         <nav class="menu row">${btn('go', '► ΕΝΑΡΞΗ', 'hot')}${o.sim ? btn('sim', 'ΠΡΟΣΟΜΟΙΩΣΗ') : ''}</nav>`, (a) => {
         if (a === 'back') return o.back();
         if (a === 'sim') return o.sim();
+        if (a === 'tf' || a === 'ts') {
+          // αλλαγή σχηματισμού / στυλ πριν τον αγώνα (αποθηκεύεται για τους επόμενους)
+          const c = SC.TACTICS.mine(), F = Object.keys(SC.TACTICS.FORMS), S = Object.keys(SC.TACTICS.STYLES);
+          if (a === 'tf') c.form = F[(F.indexOf(c.form) + 1) % F.length]; else c.style = S[(S.indexOf(c.style) + 1) % S.length];
+          SC.settings.tac = c; SC.saveSettings(); SC.sfx.blip(); return render();
+        }
         if (a.startsWith('L:')) {
           const i = +a.slice(2), list = squads[human];
           if (sel === null) { sel = i; msg = ''; return render(); }
@@ -154,14 +161,35 @@
   };
 
   // ---------- Αλλαγές μέσα στον αγώνα ----------
+  UI.tactics = (m, back) => {
+    const T = m.teams[m.human], TC = SC.TACTICS;
+    const render = () => {
+      const f = TC.FORMS[T.tac.form];
+      const dots = [[0.04, 0.5, 'gk']].concat(f).map(([x, y, r]) => `<i class="d ${r}" style="left:${x * 100}%;top:${y * 100}%"></i>`).join('');
+      show(`<h2 class="big">ΤΑΚΤΙΚΗ</h2><p class="sub">${E(SC.up(T.t.name))} · ${T.tac.form} · ${TC.STYLES[T.tac.style].n}</p>
+      <div class="tac">
+        <div class="panel"><h4>ΣΧΗΜΑΤΙΣΜΟΣ</h4><div class="minipitch">${dots}</div><div class="chips">${Object.keys(TC.FORMS).map((k) => btn('f:' + k, k, k === T.tac.form ? 'hot' : '')).join('')}</div></div>
+        <div class="panel"><h4>ΣΤΥΛ ΠΑΙΧΝΙΔΙΟΥ</h4><div class="chips col">${Object.entries(TC.STYLES).map(([k, v]) => btn('s:' + k, v.n, k === T.tac.style ? 'hot' : '')).join('')}</div></div>
+      </div>
+      <nav class="menu row">${btn('done', '► ΕΠΙΣΤΡΟΦΗ', 'hot')}</nav>`, (a) => {
+        if (a === 'done') return back();
+        const form = a.startsWith('f:') ? a.slice(2) : T.tac.form, style = a.startsWith('s:') ? a.slice(2) : T.tac.style;
+        m.setTactic(T, form, style); T.style0 = style;
+        SC.settings.tac = { form, style }; SC.saveSettings(); SC.sfx.blip();
+        render();
+      });
+    };
+    render();
+  };
+
   UI.subs = (m, back) => {
     const T = m.teams[m.human];
     let sel = null, msg = '';
-    const ROLE = ['ΤΕΡ', 'ΑΜΥ', 'ΑΜΥ', 'ΕΠΙ', 'ΕΠΙ'];
+    const ROLE = ['ΤΕΡ', 'ΑΜΥ', 'ΑΜΥ', 'ΕΠΙ', 'ΕΠΙ'], POS = { gk: 'ΤΕΡ', def: 'ΑΜΥ', mid: 'ΜΕΣ', fwd: 'ΕΠΙ' };
     const fit = (f) => `<div class="fit"><i style="width:${Math.round(f * 100)}%;background:${f > 0.7 ? '#20c060' : f > 0.45 ? '#ffd23f' : '#ff3b3b'}"></i></div>`;
     const render = () => show(`<h2 class="big">ΑΛΛΑΓΕΣ</h2><p class="sub">${T.subs} / 5 ΑΛΛΑΓΕΣ · ΔΙΑΛΕΞΕ ΠΑΙΚΤΗ ΣΤΟ ΓΗΠΕΔΟ ΚΑΙ ΜΕΤΑ ΑΠΟ ΤΟΝ ΠΑΓΚΟ</p>
       <div class="subs">
-        <div class="panel"><h4>ΣΤΟ ΓΗΠΕΔΟ</h4>${T.players.map((p, i) => `<button class="lu ${p.isPro ? 'pro' : ''} ${sel === i ? 'sel' : ''}" data-a="F:${i}" ${p.isPro ? 'disabled' : ''}><span>${ROLE[i]}</span>${p.num != null ? E(p.num) : ''} ${E(SC.up(p.name))}${fit(p.fit)}</button>`).join('')}</div>
+        <div class="panel"><h4>ΣΤΟ ΓΗΠΕΔΟ</h4>${T.players.map((p, i) => `<button class="lu ${p.isPro ? 'pro' : ''} ${sel === i ? 'sel' : ''}" data-a="F:${i}" ${p.isPro ? 'disabled' : ''}><span>${POS[p.pos] || ROLE[i]}</span>${p.num != null ? E(p.num) : ''} ${E(SC.up(p.name))}${fit(p.fit)}</button>`).join('')}</div>
         <div class="panel"><h4>ΠΑΓΚΟΣ</h4>${T.bench.length ? T.bench.map((b, i) => `<button class="lu" data-a="B:${i}"><span>ΠΑΓ</span>${b.num != null ? E(b.num) : ''} ${E(SC.up(b.name))}${fit(b.fit)}</button>`).join('') : '<p class="note">Δεν υπάρχουν αναπληρωματικοί.</p>'}</div>
       </div>
       ${msg ? `<p class="note">${msg}</p>` : ''}
@@ -192,8 +220,9 @@
 
   UI.halftime = (m) => {
     SC.input.showTouch(false); $('#pauseBtn').hidden = true;
-    show(`<h2 class="big">ΗΜΙΧΡΟΝΟ</h2>` + statsTable(m.summary()) + `<nav class="menu row">${btn('go', '► Β΄ ΗΜΙΧΡΟΝΟ', 'hot')}${m.teams[m.human] && m.teams[m.human].bench.length ? btn('subs', 'ΑΛΛΑΓΕΣ') : ''}${btn('quit', 'ΕΓΚΑΤΑΛΕΙΨΗ')}</nav>`, (a) => {
+    show(`<h2 class="big">ΗΜΙΧΡΟΝΟ</h2>` + statsTable(m.summary()) + `<nav class="menu row">${btn('go', '► Β΄ ΗΜΙΧΡΟΝΟ', 'hot')}${m.teams[m.human] && !m.dual ? btn('tac', 'ΤΑΚΤΙΚΗ') : ''}${m.teams[m.human] && m.teams[m.human].bench.length ? btn('subs', 'ΑΛΛΑΓΕΣ') : ''}${btn('quit', 'ΕΓΚΑΤΑΛΕΙΨΗ')}</nav>`, (a) => {
       if (a === 'subs') return UI.subs(m, () => UI.halftime(m));
+      if (a === 'tac') return UI.tactics(m, () => UI.halftime(m));
       if (a === 'go') { UI.hide(); SC.input.showTouch(true); $('#pauseBtn').hidden = false; m.secondHalf(); }
       if (a === 'quit') SC.quitMatch();
     });
@@ -227,9 +256,10 @@
   };
 
   UI.pause = () => {
-    show(`<h2 class="big">ΠΑΥΣΗ</h2><nav class="menu">${btn('go', '► ΣΥΝΕΧΕΙΑ', 'hot')}${SC.match && SC.match.teams[SC.match.human] && SC.match.teams[SC.match.human].bench.length ? btn('subs', 'ΑΛΛΑΓΕΣ') : ''}${btn('snd', 'ΗΧΟΣ: ' + (SC.settings.sound ? 'ΝΑΙ' : 'ΟΧΙ'))}${btn('quit', 'ΕΓΚΑΤΑΛΕΙΨΗ ΑΓΩΝΑ')}</nav>`, (a) => {
+    show(`<h2 class="big">ΠΑΥΣΗ</h2><nav class="menu">${btn('go', '► ΣΥΝΕΧΕΙΑ', 'hot')}${SC.match && SC.match.teams[SC.match.human] && !SC.match.dual ? btn('tac', 'ΤΑΚΤΙΚΗ') : ''}${SC.match && SC.match.teams[SC.match.human] && SC.match.teams[SC.match.human].bench.length ? btn('subs', 'ΑΛΛΑΓΕΣ') : ''}${btn('snd', 'ΗΧΟΣ: ' + (SC.settings.sound ? 'ΝΑΙ' : 'ΟΧΙ'))}${btn('quit', 'ΕΓΚΑΤΑΛΕΙΨΗ ΑΓΩΝΑ')}</nav>`, (a) => {
       if (a === 'go') SC.resume();
       if (a === 'subs') return UI.subs(SC.match, UI.pause);
+      if (a === 'tac') return UI.tactics(SC.match, UI.pause);
       if (a === 'snd') { SC.settings.sound = !SC.settings.sound; SC.saveSettings(); if (!SC.settings.sound) SC.sfx.crowd(false); else SC.sfx.crowd(true); UI.pause(); }
       if (a === 'quit') SC.quitMatch();
     });
