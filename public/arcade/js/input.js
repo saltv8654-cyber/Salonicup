@@ -32,6 +32,8 @@
   const has = (k) => map[k].some((c) => keys.has(c));
   let stick = { x: 0, y: 0 }, stickMag = 0;
   const tb = { a1: false, a2: false, a3: false, a4: false, sw: false, trick: false, sprint: false };
+  // «μάνταλο»: ένα πολύ γρήγορο πάτημα (πάτημα+άφημα μέσα στο ίδιο καρέ) μετράει πάντα για τουλάχιστον ένα καρέ
+  const latch = { a1: false, a2: false, a3: false, a4: false, sw: false, trick: false, sprint: false };
 
   addEventListener('keydown', (e) => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -49,7 +51,7 @@
     const l = Math.hypot(x, y);
     if (l > 1) { x /= l; y /= l; }
     I.x = x; I.y = y;
-    ['a1', 'a2', 'a3', 'a4', 'sw', 'trick', 'sprint'].forEach((k) => (I[k] = has(k) || tb[k]));
+    ['a1', 'a2', 'a3', 'a4', 'sw', 'trick', 'sprint'].forEach((k) => { I[k] = has(k) || tb[k] || latch[k]; latch[k] = false; });
     // αυτόματο σπριντ: joystick τέρμα στην άκρη
     I.autoSprint = SC.settings.autoSprint !== false && stickMag > 0.92;
   };
@@ -95,6 +97,9 @@
     const move = (e) => {
       if (e.pointerId !== sid) return;
       let dx = e.clientX - cx, dy = e.clientY - cy;
+      // «αιωρούμενο» joystick: αν το δάχτυλο φύγει πολύ έξω, το κέντρο το ακολουθεί (γρήγορη αλλαγή κατεύθυνσης χωρίς μεγάλη διαδρομή)
+      const l0 = Math.hypot(dx, dy);
+      if (l0 > R * 1.35) { const k = (l0 - R * 1.35) / l0; cx += dx * k; cy += dy * k; dx = e.clientX - cx; dy = e.clientY - cy; const r = zone.getBoundingClientRect(); base.style.left = (cx - r.left) + 'px'; base.style.top = (cy - r.top) + 'px'; }
       const l = Math.hypot(dx, dy);
       if (l > R) { dx *= R / l; dy *= R / l; }
       knob.style.transform = `translate(${dx}px,${dy}px)`;
@@ -108,7 +113,7 @@
     zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
     const bind = (id, k) => {
       const b = document.getElementById(id);
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); tb[k] = true; b.classList.add('on'); SC.sfx.init(); if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {} });
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); tb[k] = true; latch[k] = true; b.classList.add('on'); SC.sfx.init(); if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {} });
       const up = () => { tb[k] = false; b.classList.remove('on'); };
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
     };
