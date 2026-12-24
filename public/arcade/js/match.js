@@ -243,6 +243,7 @@
         if (!mine) { if (p.role === 'gk') this.aiGK(p); else this.aiOutfield(p); }
       });
       this.movePlayers();
+      this.gkProtect();
       this.tackles();
       this.updateFoul();
       if (this.state !== 'play') return;
@@ -1300,7 +1301,7 @@
     // ---------- Τερματοφύλακας ----------
     aiGK(p) {
       const T = p.team, b = this.ball, ox = this.ownX(T), d = T.dir;
-      if (b.owner === p) { p.dx = p.dy = 0; p.fx = d; p.fy = 0; if (this.gkHolding() === p) return; p.hold -= DT; if (p.hold <= 0) this.gkDistribute(p); return; }
+      if (b.owner === p) { p.dx = p.dy = 0; p.fx = d; p.fy = 0; if (this.gkHolding() === p) return; p.hold -= DT; p.holdAI = (p.holdAI || 0) + DT; if (p.hold <= 0 && (p.holdAI > 1.1 || this.oppNear(p) > 30)) { p.holdAI = 0; this.gkDistribute(p); } return; }
       if (p.state !== 'ok') return;
       // χρόνος αντίδρασης: καλύτερος τερματοφύλακας = πιο γρήγορη αντίδραση
       if (b.shot && b.shot.pen && b.shot.team !== T && this.t - (b.shot.t0 || 0) < 0.8) return;
@@ -1353,8 +1354,25 @@
       this.moveTo(p, tx, ty, f);
     }
 
+    oppNear(p) { let m = 1e9; this.other(p.team).players.forEach((o) => { m = Math.min(m, dist(o.x, o.y, p.x, p.y)); }); return m; }
+    // ο τερματοφύλακας κρατά τη μπάλα στα χέρια: κανείς αντίπαλος δεν τον πλησιάζει/μαρκάρει (όπως στο κανονικό ποδόσφαιρο)
+    gkProtect() {
+      const b = this.ball, g = b.owner, R = 20;
+      if (!g || g.role !== 'gk' || this.state !== 'play') return;
+      this.other(g.team).players.forEach((o) => {
+        const dx = o.x - g.x, dy = o.y - g.y, d = Math.hypot(dx, dy) || 0.01;
+        if (d >= R) return;
+        const nx = dx / d, ny = dy / d, k = Math.min(1, (R - d) * 0.18);
+        o.x += nx * (R - d) * k; o.y += ny * (R - d) * k;
+        const vin = o.vx * nx + o.vy * ny; if (vin < 0) { o.vx -= vin * nx; o.vy -= vin * ny; }
+        if (o.state === 'slide') { o.state = 'rec'; o.st = 0.25; o.vx *= 0.3; o.vy *= 0.3; }
+        o.lunge = null; o.tackleCd = Math.max(o.tackleCd, 0.3);
+      });
+    }
+
     gkDistribute(p) {
       const T = p.team;
+      this.ball.gkProt = { t: this.t, T, x: p.x, y: p.y };
       let t = this.bestPass(p, false);
       // κοντή λύση ελεύθερη → πέταγμα με το χέρι· αλλιώς δυνατό λάκτισμα μακριά (προς τον πιο προωθημένο)
       if (t && dist(p.x, p.y, t.x, t.y) < 130) { this.pass(p, t, false); p.pose = 'gkthrow'; p.poseT = 0.45; return; }
@@ -1629,9 +1647,10 @@
       if (b.owner || b.kq) return;
       const sp = Math.hypot(b.vx, b.vy);
       // ψηλές μπάλες: κεφαλιές, βολέ, κοντρόλ με το στήθος
+      const gp = b.gkProt && this.t - b.gkProt.t < 0.5 ? b.gkProt : null;
       if (b.z >= 6.5 && b.z < 22) {
         let best = null, bd = 1e9;
-        this.all().forEach((p) => { if (p.role === 'gk' || p.state !== 'ok' || p.kickCd > 0) return; if (b.shot && b.shot.fk && b.shot.team !== p.team && (p.wall || b.z > 14.5)) return; const d = dist(p.x, p.y, b.x, b.y); if (d < 8 && d < bd) { bd = d; best = p; } });
+        this.all().forEach((p) => { if (gp && p.team !== gp.T && dist(p.x, p.y, gp.x, gp.y) < 30) return; if (p.role === 'gk' || p.state !== 'ok' || p.kickCd > 0) return; if (b.shot && b.shot.fk && b.shot.team !== p.team && (p.wall || b.z > 14.5)) return; const d = dist(p.x, p.y, b.x, b.y); if (d < 8 && d < bd) { bd = d; best = p; } });
         if (best) {
           const p = best, T = p.team, gx = this.goalX(T), dG = dist(p.x, p.y, gx, CY);
           const head = b.z > 11;
@@ -1655,6 +1674,7 @@
       let best = null, bd = 1e9;
       this.all().forEach((p) => {
         if (p.state === 'stun' || p.state === 'rec' || p.state === 'slide' || p.kickCd > 0) return;
+        if (gp && p.team !== gp.T && dist(p.x, p.y, gp.x, gp.y) < 30) return;
         const gk = p.role === 'gk';
         // δυνατό σουτ αντιπάλου: ο αμυντικός πρέπει να είναι πάνω στη γραμμή της μπάλας (όχι «καθαρό» σταμάτημα από 6 μέτρα)
         const vsShot = !gk && b.shot && b.shot.team !== p.team && sp > 160;
@@ -1922,8 +1942,8 @@
       if (I.x || I.y) { const l = Math.hypot(I.x, I.y); g.fx = I.x / l; g.fy = I.y / l; } else { g.fx = T.dir; g.fy = 0; }
       const prevKeys = () => ['a1', 'a2', 'a3', 'a4', 'sw', 'trick'].forEach((k) => (this.prev[k] = I[k]));
       if (g.holdT > 0.35) {
-        if (pressed('a1') || pressed('a2')) { prevKeys(); return this.humanPass(g, false, 0.3); }
-        if (pressed('a3') || pressed('a4')) { prevKeys(); return this.longBall(g, 0.8); }
+        if (pressed('a1') || pressed('a2')) { prevKeys(); this.ball.gkProt = { t: this.t, T, x: g.x, y: g.y }; return this.humanPass(g, false, 0.3); }
+        if (pressed('a3') || pressed('a4')) { prevKeys(); this.ball.gkProt = { t: this.t, T, x: g.x, y: g.y }; return this.longBall(g, 0.8); }
       }
       prevKeys();
       // πάνω από 5 δευτερόλεπτα στα χέρια: κόρνερ για τον αντίπαλο

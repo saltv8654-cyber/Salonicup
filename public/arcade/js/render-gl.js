@@ -710,7 +710,11 @@
     const at = (k0, lead, rate, dur) => { const k = vf(k0); return C[k] ? { k, t: Math.max(0, C[k].hit - lead), rate, end: Math.min(C[k].T, Math.max(0, C[k].hit - lead) + dur * rate) } : null; };
     switch (pose) {
       case 'kick': case 'volley': return at('strike', 0.1, 1.2, 0.8);
-      case 'place': case 'chip': case 'pass': return at('strike', 0.08, 1.35, 0.65);
+      case 'place': case 'chip': return at('strike', 0.08, 1.35, 0.65);
+      // κοντή πάσα: εσωτερικό του ποδιού, μικρή κίνηση (όχι ολόκληρη «κανονιά»)
+      case 'pass': return C.kick2 ? at('kick2', 0.26, 1.15, 0.5) : at('strike', 0.08, 1.35, 0.65);
+      // όρθιο κλέψιμο: γρήγορο «τσίμπημα» με το πόδι προς τη μπάλα
+      case 'tackle': return C.kick ? at('kick', 0.3, 1.5, 0.45) : null;
       case 'long': return at('penalty', 0.14, 1.25, 0.8);
       // προετοιμασία: πόδι πίσω και «κρατάει» μέχρι το σουτ
       case 'windup': { const k = vf('strike'); return C[k] ? { k, t: Math.max(0, C[k].hit - 0.34), rate: 0.9, end: C[k].hit - 0.1, hold: true } : null; }
@@ -731,6 +735,7 @@
   }
   // στάσεις που μένουν στο «χειροκίνητο» σύστημα (πανηγυρισμοί κ.λπ.)
   const PROC = { cheer: 1, kneel: 1, plane: 1, shh: 1, ear: 1, fist: 1, dance: 1, shoulder: 1, tackle: 1, spin: 1, catch: 1, touch: 1 };
+  GL._act = (o, k, t) => { built && built.men.forEach((M, q) => { if (q === o) { M.act = { k, t, rate: 0, end: 99 }; M.actW = 1; M.lastPose = o.pose; } }); };
   GL._dbg = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o) r = { act: M.act && M.act.k, t: M.act && M.act.t, wc: M.wc, lp: M.lastPose }; }); return r; };
   GL._bones = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o && M.bones) r = M.bones.map((b) => [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w, b.position.x, b.position.y, b.position.z].map((v) => +v.toFixed(4))).flat().reduce((a, v) => a + v, 0).toFixed(3); }); return r; };
   GL._feet = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o && M.bones) { const I = HUM.idx, v = new THREE.Vector3(); r = ["foot_l", "foot_r"].map((n) => { M.bones[I[n]].getWorldPosition(v); return [v.x, v.y, v.z]; }); } }); return r; };
@@ -811,6 +816,42 @@
     x.fillStyle = ink; x.fillText(String(num), 64, 68);
     const t = tex(c); texCache.set(k, t); return t;
   }
+  // πλάτη: όνομα (καμπύλο, πάνω) + νούμερο — μπροστά: σήμα ομάδας, μικρό νούμερο και «SALONICUP» στο στήθος
+  function backTex(num, name, ink) {
+    const k = 'bk' + num + name + ink; if (texCache.has(k)) return texCache.get(k);
+    const c = canvas(256, 256), x = c.getContext('2d');
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = ink;
+    const nm = SC.up ? SC.up(name || '') : String(name || '').toUpperCase();
+    if (nm) { let fs = 34; x.font = '700 ' + fs + 'px "Roboto Condensed", sans-serif'; while (x.measureText(nm).width > 220 && fs > 18) { fs -= 2; x.font = '700 ' + fs + 'px "Roboto Condensed", sans-serif'; }
+      // ελαφρά καμπύλη όπως στις πραγματικές φανέλες
+      const w = x.measureText(nm).width; let cx = 128 - w / 2;
+      [...nm].forEach((ch) => { const cw = x.measureText(ch).width, mx = cx + cw / 2, dy = Math.pow((mx - 128) / 128, 2) * 10; x.fillText(ch, mx, 74 + dy); cx += cw; }); }
+    x.font = '700 128px "Roboto Condensed", sans-serif';
+    x.lineWidth = 10; x.strokeStyle = ink === '#ffffff' ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.4)'; x.strokeText(String(num), 128, 172);
+    x.fillStyle = ink; x.fillText(String(num), 128, 172);
+    // λεπτό περίγραμμα στο νούμερο (σαν τυπωμένο θερμοκολλητικό)
+    x.lineWidth = 2.5; x.strokeStyle = ink === '#ffffff' ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.6)'; x.strokeText(String(num), 128, 172);
+    const t = tex(c); texCache.set(k, t); return t;
+  }
+  function frontTex(num, team, ink, kit) {
+    const tn = (team && (team.short || team.name)) || '';
+    const k = 'fr' + num + tn + ink + (kit && kit.shirt); if (texCache.has(k)) return texCache.get(k);
+    const c = canvas(256, 256), x = c.getContext('2d');
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    // σήμα: ασπίδα με τα χρώματα της ομάδας και τα αρχικά της
+    const sx = 196, sy = 58, sw = 25, shh = 30, sec = (kit && kit.second) || '#ffffff';
+    const shield = () => { x.beginPath(); x.moveTo(sx - sw, sy - shh); x.lineTo(sx + sw, sy - shh); x.lineTo(sx + sw, sy + 4); x.quadraticCurveTo(sx + sw, sy + shh * 0.8, sx, sy + shh + 4); x.quadraticCurveTo(sx - sw, sy + shh * 0.8, sx - sw, sy + 4); x.closePath(); };
+    shield(); x.fillStyle = ink; x.fill();
+    x.save(); x.scale(1, 1); x.translate(sx, sy); x.scale(0.82, 0.82); x.translate(-sx, -sy); shield(); x.fillStyle = sec === (kit && kit.shirt) ? '#ffffff' : sec; x.fill(); x.restore();
+    const ini = String(tn).replace(/[^A-Za-zΑ-Ωα-ωά-ώ0-9 ]/g, '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 3).toUpperCase() || 'SC';
+    x.font = '700 ' + (ini.length > 2 ? 18 : 24) + 'px "Roboto Condensed", sans-serif'; x.fillStyle = ink === '#ffffff' ? '#15161c' : ink; x.fillText(ini, sx, sy + 2);
+    // μικρό νούμερο απέναντι
+    if (num != null) { x.font = '700 44px "Roboto Condensed", sans-serif'; x.fillStyle = ink; x.fillText(String(num), 62, 58); }
+    // χορηγός στο στήθος
+    x.font = '800 40px "Roboto Condensed", sans-serif'; x.fillStyle = ink; x.fillText('SALONICUP', 128, 150);
+    x.font = '600 17px "Roboto Condensed", sans-serif'; x.globalAlpha = 0.85; x.fillText('8 X 8  ·  THESSALONIKI', 128, 186); x.globalAlpha = 1;
+    const t = tex(c); texCache.set(k, t); return t;
+  }
   function kitMat(o, opt = {}) {
     const kit = o.kit || {}, look = o.look || {}, D = HUM.meta.decal;
     const sec = kit.second && kit.second !== '#111318' ? kit.second : SC.shade(kit.shirt || '#888', -0.35);
@@ -822,15 +863,17 @@
       uShirt: { value: new THREE.Color(kit.shirt || '#222') }, uSec: { value: new THREE.Color(sec) }, uShorts: { value: new THREE.Color(kit.shorts || '#111') },
       uSocks: { value: new THREE.Color(kit.socks || kit.shirt || '#111') }, uBoots: { value: new THREE.Color(look.boots || '#111') }, uSkin: { value: tint },
       uPat: { value: kit.gk ? 0 : PAT[kit.pat] || 0 }, uGK: { value: kit.gk ? 1 : 0 }, uHasNum: { value: hasNum ? 1 : 0 },
-      uNum: { value: hasNum ? numTex(o.num, light ? '#15161c' : '#ffffff') : HUM.tex.eye }, uDec: { value: new THREE.Vector4(D.x0, D.x1, D.y0, D.y1) },
+      uNum: { value: hasNum ? backTex(o.num, o.name, light ? '#15161c' : '#ffffff') : HUM.tex.eye }, uDec: { value: new THREE.Vector4(D.x0, D.x1, D.y0, D.y1) },
+      uFront: { value: o.team ? frontTex(hasNum ? o.num : null, o.team, light ? '#15161c' : '#ffffff', kit) : HUM.tex.eye }, uHasFront: { value: o.team ? 1 : 0 },
       uCloth: { value: opt.cloth ? 1 : 0 }, uSlim: { value: opt.slim || 1 }, uSlimZ: { value: opt.slimZ || 1 },
     };
     const m = new THREE.MeshPhongMaterial({ map: HUM.tex.body, shininess: 12, specular: new THREE.Color('#151515') });
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'attribute vec4 aR1;\nattribute vec2 aR2;\nvarying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nuniform float uSlim, uSlimZ;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvR1 = aR1; vR2 = aR2; vBind = position;\n{ float fx = 1.0 - smoothstep(0.16, 0.27, abs(transformed.x)); transformed.x *= mix(1.0, uSlim, fx); transformed.z = (transformed.z + 0.03) * uSlimZ - 0.03; }');
-      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin;\nuniform float uPat, uGK, uHasNum, uCloth;\nuniform sampler2D uNum;\nuniform vec4 uDec;\n' +
-        sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      sh.vertexShader = 'attribute vec4 aR1;\nattribute vec2 aR2;\nvarying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nvarying vec3 vBindN;\nuniform float uSlim, uSlimZ;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvR1 = aR1; vR2 = aR2; vBind = position; vBindN = normal;\n{ float fx = 1.0 - smoothstep(0.16, 0.27, abs(transformed.x)); transformed.x *= mix(1.0, uSlim, fx); transformed.z = (transformed.z + 0.03) * uSlimZ - 0.03; }');
+      sh.fragmentShader = 'varying vec4 vR1;\nvarying vec2 vR2;\nvarying vec3 vBind;\nvarying vec3 vBindN;\nuniform vec3 uShirt, uSec, uShorts, uSocks, uBoots, uSkin;\nuniform float uPat, uGK, uHasNum, uCloth, uHasFront;\nuniform sampler2D uNum, uFront;\nuniform vec4 uDec;\nfloat gRim = 0.0;\n' +
+        sh.fragmentShader.replace('#include <lights_fragment_begin>', `{ vec3 nV = normalize(normal); vec3 vV = normalize(vViewPosition); float fr = pow(1.0 - clamp(dot(nV, vV), 0.0, 1.0), 2.6); totalEmissiveRadiance += diffuseColor.rgb * fr * gRim; }
+        #include <lights_fragment_begin>`).replace('#include <map_fragment>', `#include <map_fragment>
         {
           float sk = 1.0 - vR1.x - vR1.y - vR1.z - vR1.w - vR2.x - vR2.y;
           float r = 0.0, best = sk;
@@ -849,16 +892,51 @@
             else if (uPat == 2.0) c = mix(c, uSec, step(0.55, fract(vBind.y * 9.0)));
             else if (uPat == 3.0) c = mix(c, uSec, step(0.0, vBind.x));
             else if (uPat == 4.0) c = mix(c, uSec, step(abs(vBind.y - 1.25 + vBind.x * 1.1), 0.05));
+            // πλαϊνά πάνελ και ρίγα στον ώμο/μανίκι στο δεύτερο χρώμα
+            float sideP = smoothstep(0.86, 0.95, abs(vBindN.x)) * (1.0 - uGK * 0.5);
+            c = mix(c, uSec, sideP * 0.85);
+            // πλάτη: όνομα + νούμερο (ψηλότερα και φαρδύτερα από το απλό νούμερο)
+            float dw = uDec.y - uDec.x, dh = uDec.w - uDec.z;
             if (uHasNum > 0.5 && vBind.z < -0.02) {
-              vec2 nu = vec2((vBind.x - uDec.x) / (uDec.y - uDec.x), (vBind.y - uDec.z) / (uDec.w - uDec.z));
+              vec2 nu = vec2((vBind.x - (uDec.x - dw * 0.25)) / (dw * 1.5), (vBind.y - (uDec.z - dh * 0.05)) / (dh * 1.5));
               if (nu.x > 0.0 && nu.x < 1.0 && nu.y > 0.0 && nu.y < 1.0) { vec4 t = texture2D(uNum, vec2(1.0 - nu.x, nu.y)); c = mix(c, t.rgb, t.a); }
             }
+            // μπροστά: σήμα, μικρό νούμερο, χορηγός
+            if (uHasFront > 0.5 && vBind.z > 0.02) {
+              vec2 nu = vec2((vBind.x - (uDec.x - dw * 0.2)) / (dw * 1.4), (vBind.y - (uDec.z - dh * 0.1)) / (dh * 1.4));
+              if (nu.x > 0.0 && nu.x < 1.0 && nu.y > 0.0 && nu.y < 1.0) { vec4 t = texture2D(uFront, vec2(nu.x, nu.y)); c = mix(c, t.rgb, t.a * 0.95); }
+            }
+            // ύφασμα: μαλακές πτυχές και πολύ λεπτή πλέξη (σβήνει από μακριά)
+            float fold = sin(vBind.y * 41.0 + sin(vBind.x * 23.0) * 1.8) * sin(vBind.x * 19.0 + vBind.y * 7.0);
+            c *= 1.0 - 0.07 * fold * fold;
+            float kv = vBind.x * 700.0 + vBind.y * 700.0, kw = fwidth(kv);
+            c *= 1.0 + 0.035 * sin(kv) * sin(vBind.y * 1400.0) * (1.0 - smoothstep(0.4, 1.2, kw));
+            // γιακάς: λωρίδα στο δεύτερο χρώμα όπου η φανέλα τελειώνει στον λαιμό
+            float col = smoothstep(1.44, 1.47, vBind.y) * (1.0 - smoothstep(1.52, 1.56, vBind.y)) * step(abs(vBind.x), 0.12);
+            c = mix(c, uSec, col * 0.9);
+            gRim = 0.2;
             diffuseColor.rgb = c * (0.78 + 0.2 * smoothstep(0.1, 0.6, L));
-          } else if (r == 2.0) diffuseColor.rgb = uShorts;
-          else if (r == 3.0) diffuseColor.rgb = uSocks;
-          else if (r == 4.0) diffuseColor.rgb = uBoots;
+          } else if (r == 2.0) {
+            // σορτσάκι: ρίγα στο πλάι και πτυχές
+            vec3 c = mix(uShorts, uSec == uShorts ? uShirt : uSec, smoothstep(0.88, 0.96, abs(vBindN.x)) * 0.9);
+            float fold = sin(vBind.y * 55.0 + vBind.x * 30.0); c *= 1.0 - 0.05 * fold * fold;
+            gRim = 0.18; diffuseColor.rgb = c * (0.82 + 0.18 * smoothstep(0.1, 0.6, L));
+          } else if (r == 3.0) {
+            // κάλτσες: ρίγα στην κορυφή και ελαστικές «νευρώσεις»
+            vec3 c = uSocks;
+            float band = smoothstep(0.405, 0.415, vBind.y) * (1.0 - smoothstep(0.44, 0.45, vBind.y));
+            c = mix(c, uSocks == uShirt ? uSec : uShirt, band * 0.9);
+            float rib = sin(atan(vBindN.z, vBindN.x) * 28.0); c *= 1.0 - 0.06 * rib * rib;
+            gRim = 0.15; diffuseColor.rgb = c;
+          } else if (r == 4.0) {
+            // παπούτσια: σόλα, λαμπερό δέρμα, ρίγα στο πλάι
+            vec3 c = uBoots;
+            c = mix(c, vec3(0.92), (1.0 - smoothstep(0.018, 0.03, vBind.y)) * 0.85);
+            c = mix(c, vec3(0.97), smoothstep(0.8, 0.9, abs(vBindN.x)) * step(0.035, vBind.y) * (1.0 - step(0.07, vBind.y)) * 0.8);
+            gRim = 0.3; diffuseColor.rgb = c;
+          }
           else if (r == 6.0 && uGK > 0.5) diffuseColor.rgb = vec3(0.95);
-          else diffuseColor.rgb = base * uSkin;
+          else { diffuseColor.rgb = base * uSkin; gRim = 0.12; }
         }`);
     };
     m.customProgramCacheKey = () => 'sca-kit';
@@ -989,6 +1067,33 @@
       const py = (HUM.bwp[I.pelvis].y + dyc) * HUM.S * (M.hgt || 1);
       const tp = B[0].worldToLocal(PV(hipC.x, py, hipC.z));
       pel.position.lerp(tp, w);
+    }
+    // το βλέμμα ακολουθεί τη μπάλα: λαιμός + κεφάλι στρίβουν (με όρια και ομαλά), όπως οι πραγματικοί παίκτες
+    if (m.ball && _h.qt) {
+      const b = m.ball, hb = B[I.Head], nk = B[I.neck_01];
+      const can = (o.state === 'ok' || o.state === 'rec') && !(PROC[o.pose] && !M.act) && !(M.act && /kick|strike|header|scissor|penalty|tackle|Dive|Throw|DropKick|Pass|Catch|Scoop/.test(M.act.k || ''));
+      hb.updateWorldMatrix(true, false);
+      const hp = hb.getWorldPosition(PV()), tg = PV(b.x, 1.25 + (b.z || 0), b.y).sub(hp), d = tg.length();
+      let wy = 0, wp = 0;
+      if (can && d > 3) {
+        tg.divideScalar(d);
+        let dy = Math.atan2(tg.x, tg.z) - Math.atan2(fwd.x, fwd.z);
+        while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+        if (Math.abs(dy) < 1.9) { wy = Math.max(-1.05, Math.min(1.05, dy)); wp = Math.max(-0.35, Math.min(0.55, -Math.asin(Math.max(-1, Math.min(1, tg.y))) - 0.12)); }
+      }
+      const k = Math.min(1, (M.dt || 0.016) * 7);
+      M.hy = (M.hy || 0) + (wy - (M.hy || 0)) * k; M.hp = (M.hp || 0) + (wp - (M.hp || 0)) * k;
+      if (Math.abs(M.hy) + Math.abs(M.hp) > 0.01) {
+        const qy = _h.qhy || (_h.qhy = new THREE.Quaternion()), qp = _h.qhp || (_h.qhp = new THREE.Quaternion()), qw = _h.qhw || (_h.qhw = new THREE.Quaternion());
+        const yv = PV(0, 1, 0);
+        // λαιμός: ~35% της στροφής
+        nk.updateWorldMatrix(true, false); worldQ(nk, qw); qy.setFromAxisAngle(yv, M.hy * 0.35); setWorldQ(nk, qw.premultiply(qy));
+        // κεφάλι: η υπόλοιπη στροφή + σκύψιμο/σήκωμα προς τη μπάλα
+        hb.updateWorldMatrix(true, false); worldQ(hb, qw); qy.setFromAxisAngle(yv, M.hy * 0.65);
+        const fdir = PV(fwd.x, 0, fwd.z).applyQuaternion(_h.qhy.setFromAxisAngle(yv, M.hy)), lax = PV().crossVectors(yv, fdir).normalize();
+        qy.setFromAxisAngle(yv, M.hy * 0.65); qp.setFromAxisAngle(lax, M.hp);
+        setWorldQ(hb, qw.premultiply(qy).premultiply(qp));
+      }
     }
     const z = o.z || 0;
     M.shadow.position.set(o.x, 0.06, o.y + 0.6); const sc = 6.5 * Math.max(0.4, 1 - z / 40); M.shadow.scale.set(sc, sc * 0.7, 1);
