@@ -8,6 +8,15 @@
   let THREE, renderer, scene, camera, cv, built = null;
   const lights = {};
   GL.q = (SC.settings && SC.settings.gq) || 'high';
+  // επίπεδα ποιότητας: ανάλυση (pixel ratio), σκιές, bloom, πυκνότητα κερκίδας, antialias στο post, φώτα προβολέων
+  const QL = GL.QL = {
+    low: { pr: 1, prW: 1200, sh: 0, post: 0, crowd: 1.45, ms: 0, pts: 0 },
+    med: { pr: 1.25, prW: 1400, sh: 0, post: 1, crowd: 1.2, ms: 0, pts: 1 },
+    high: { pr: 1.5, prW: 1600, sh: 1024, post: 1, crowd: 1, ms: 4, pts: 1 },
+    ultra: { pr: 2, prW: 2600, sh: 2048, post: 1, crowd: 0.88, ms: 4, pts: 1 },
+  };
+  GL.ORDER = ['ultra', 'high', 'med', 'low'];
+  const qv = () => QL[GL.q] || QL.high;
   const mats = new Map();
   let geo = {};
   const V = (wx, wy, wz) => new THREE.Vector3(wx, wz, wy); // κόσμος (x, y, ύψος) → three (x, ύψος, y)
@@ -29,7 +38,18 @@
     if (SC.match) SC.match.say && SC.match.say('ΓΡΑΦΙΚΑ 2D', 'ΤΟ 3D ΗΤΑΝ ΑΡΓΟ ΣΕ ΑΥΤΗ ΤΗ ΣΥΣΚΕΥΗ', 2.2, '#ffd23f', true);
   };
   GL.hide = () => { if (cv) cv.style.display = 'none'; };
-  GL.setQ = (q) => { GL.q = q; if (renderer) { lights.sun.castShadow = q !== 'low'; resize(); } };
+  GL.setQ = (q) => {
+    const old = QL[GL.q]; GL.q = QL[q] ? q : 'high';
+    if (!renderer) return;
+    const v = qv(), sh = lights.sun.shadow;
+    lights.sun.castShadow = !!v.sh;
+    if (v.sh && sh.mapSize.x !== v.sh) { sh.mapSize.set(v.sh, v.sh); if (sh.map) { sh.map.dispose(); sh.map = null; } }
+    lights.pts.forEach((l) => (l.visible = !!v.pts));
+    if (post && (post.rt.samples || 0) !== (renderer.capabilities.isWebGL2 ? v.ms : 0)) { post.rt.dispose(); post.rt = new THREE.WebGLRenderTarget(4, 4, { samples: renderer.capabilities.isWebGL2 ? v.ms : 0 }); }
+    resize();
+    // άλλη πυκνότητα κερκίδας: ξαναστήνεται η σκηνή στο επόμενο καρέ
+    if (built && old && old.crowd !== v.crowd) built.uid = -1;
+  };
 
   // βασικά κοινά (χωρίς οθόνη αγώνα): γεωμετρίες, για να δουλεύει και η προεπισκόπηση της καριέρας
   function initCore() {
@@ -61,12 +81,12 @@
     lights.hemi = new THREE.HemisphereLight(0xe8efff, 0x1d3b1f, 0.58); scene.add(lights.hemi);
     lights.sun = new THREE.DirectionalLight(0xfff4e0, 0.5); lights.sun.position.set(-120, 300, 260); scene.add(lights.sun); scene.add(lights.sun.target);
     // πραγματικές σκιές των παικτών (μόνο σε υψηλή ποιότητα)
-    const sc = lights.sun.shadow; sc.mapSize.set(1024, 1024); sc.bias = -0.0008; sc.normalBias = 0.4;
+    const sc = lights.sun.shadow; sc.mapSize.set(qv().sh || 1024, qv().sh || 1024); sc.bias = -0.0008; sc.normalBias = 0.4;
     Object.assign(sc.camera, { left: -150, right: 150, top: 110, bottom: -110, near: 10, far: 700 }); sc.camera.updateProjectionMatrix();
-    lights.sun.castShadow = GL.q !== 'low';
+    lights.sun.castShadow = !!qv().sh;
     lights.back = new THREE.DirectionalLight(0xbfd2ff, 0.22); lights.back.position.set(200, 160, -300); scene.add(lights.back);
     // προβολείς ως πραγματικά φώτα: δίνουν γυαλάδα στο «βρεγμένο» χορτάρι
-    lights.pts = LAMPS.map(([x, y]) => { const l = new THREE.PointLight(0xffffff, 0.3, 1000, 1); l.position.set(x, 150, y); scene.add(l); return l; });
+    lights.pts = LAMPS.map(([x, y]) => { const l = new THREE.PointLight(0xffffff, 0.3, 1000, 1); l.position.set(x, 150, y); l.visible = !!qv().pts; scene.add(l); return l; });
     initPost();
     initCore();
     resize();
@@ -75,7 +95,7 @@
   function resize() {
     if (!renderer) return;
     const W = innerWidth, H = innerHeight, dpr = window.devicePixelRatio || 1;
-    renderer.setPixelRatio(GL.q === 'low' ? Math.min(dpr, 1) : Math.min(dpr, 1.5, 1600 / W));
+    const v = qv(); renderer.setPixelRatio(Math.max(1, Math.min(dpr, v.pr, v.prW / W)));
     renderer.setSize(W, H, false);
     camera.aspect = W / H; camera.updateProjectionMatrix();
     sizePost();
@@ -111,7 +131,7 @@
       const qs = new THREE.Scene(); qs.add(q);
       const sm = (fs, u) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false });
       post = {
-        rt: new THREE.WebGLRenderTarget(4, 4, { samples: gl2 ? 4 : 0 }), a: mk(), b: mk(), c: mk(), q, qs, qc: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+        rt: new THREE.WebGLRenderTarget(4, 4, { samples: gl2 ? qv().ms : 0 }), a: mk(), b: mk(), c: mk(), q, qs, qc: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
         bright: sm('uniform sampler2D t; uniform float th; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(th, th + 0.25, l), 1.0); }', { t: { value: null }, th: { value: 0.86 } }),
         blur: sm('uniform sampler2D t; uniform vec2 d; varying vec2 vUv; void main(){ vec3 s = texture2D(t, vUv).rgb * 0.227; s += (texture2D(t, vUv + d * 1.385).rgb + texture2D(t, vUv - d * 1.385).rgb) * 0.316; s += (texture2D(t, vUv + d * 3.23).rgb + texture2D(t, vUv - d * 3.23).rgb) * 0.070; gl_FragColor = vec4(s, 1.0); }', { t: { value: null }, d: { value: new THREE.Vector2() } }),
         comp: sm('uniform sampler2D t; uniform sampler2D bl; uniform sampler2D bl2; uniform float k; uniform vec3 tint; varying vec2 vUv; void main(){ vec3 c = texture2D(t, vUv).rgb; vec3 g = texture2D(bl, vUv).rgb * 0.6 + texture2D(bl2, vUv).rgb * 0.55; c += g * k; float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, 1.1); c = (c - 0.5) * 1.06 + 0.5; c *= mix(vec3(1.0), tint, 0.08); vec2 v = vUv - 0.5; c *= 1.0 - dot(v, v) * 0.9; gl_FragColor = vec4(c, 1.0); }', { t: { value: null }, bl: { value: null }, bl2: { value: null }, k: { value: 1.0 }, tint: { value: new THREE.Color(1, 1, 1) } }),
@@ -128,7 +148,7 @@
   }
   function pass(mat, out) { post.q.material = mat; renderer.setRenderTarget(out); renderer.render(post.qs, post.qc); }
   function draw() {
-    if (!post || GL.q === 'low') { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
+    if (!post || !qv().post) { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
     renderer.setRenderTarget(post.rt); renderer.render(scene, camera);
     const P = post, wa = P.w >> 2, ha = P.h >> 2;
     P.bright.uniforms.t.value = P.rt.texture; pass(P.bright, P.a);
@@ -290,7 +310,7 @@
   }
   function buildCrowd3D(root, m, planes, q, extra) {
     let s = 9001; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    const spots = (extra || []).slice(), k = q === 'low' ? 1.45 : 1;
+    const spots = (extra || []).slice(), k = (QL[q] || QL.high).crowd;
     const sideTeam = (p, r) => (r() < 0.22 ? 2 : p.x < PW / 2 ? 0 : 1);
     seatSpots(planes.main, -0.47, 0.3, 6.2 * k, 4.3 * k, sideTeam, spots, rnd);
     planes.ends.forEach((e, i) => seatSpots(e, -0.46, 0.22, 6.4 * k, 4.4 * k, (p, r) => (r() < 0.12 ? 2 : i), spots, rnd));
@@ -704,6 +724,7 @@
   // στάσεις που μένουν στο «χειροκίνητο» σύστημα (πανηγυρισμοί κ.λπ.)
   const PROC = { cheer: 1, kneel: 1, plane: 1, shh: 1, ear: 1, fist: 1, dance: 1, shoulder: 1, tackle: 1, spin: 1, catch: 1, touch: 1 };
   GL._dbg = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o) r = { act: M.act && M.act.k, t: M.act && M.act.t, wc: M.wc, lp: M.lastPose }; }); return r; };
+  GL._bones = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o && M.bones) r = M.bones.map((b) => [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w, b.position.x, b.position.y, b.position.z].map((v) => +v.toFixed(4))).flat().reduce((a, v) => a + v, 0).toFixed(3); }); return r; };
   function clipPose(m, o, M) {
     const C = HUM.clips; if (!C) return 0;
     const pose = (o.rpose ?? o.pose) || '';
@@ -860,7 +881,10 @@
 
   // κίνηση του σκελετού από τις αρθρώσεις του παιχνιδιού
   let _h = null;
-  const T3 = (w) => new THREE.Vector3(w[0], w[2], w[1]); // κόσμος → three
+  // «δεξαμενή» διανυσμάτων: ίδια αντικείμενα σε κάθε καρέ (χωρίς σκουπίδια μνήμης → χωρίς «κολλήματα» στο κινητό)
+  const VP = []; let VPi = 0;
+  const PV = (x = 0, y = 0, z = 0) => { const v = VP[VPi] || (VP[VPi] = new THREE.Vector3()); VPi++; return v.set(x, y, z); };
+  const T3 = (w) => PV(w[0], w[2], w[1]); // κόσμος → three
   function worldQ(obj, out) { obj.matrixWorld.decompose(_h.p, out, _h.s); return out; }
   function setWorldQ(bone, qW) { worldQ(bone.parent, _h.q3); bone.quaternion.copy(_h.q3.invert().multiply(qW)); bone.updateWorldMatrix(false, false); }
   function aimBone(bone, i, dir) {
@@ -876,14 +900,15 @@
     setWorldQ(bone, _h.q2.multiply(HUM.bwq[i]));
   }
   function poseHuman(m, o, M) {
+    VPi = 0; if (!_h.qy) { _h.qy = new THREE.Quaternion(); _h.qt = new THREE.Quaternion(); _h.qo = new THREE.Quaternion(); }
     const { J, W, mix } = SC.R.rig(m, o), I = HUM.idx, B = M.bones;
     const o0 = W([0, 0, 0]), o1 = W([0, 1, 0]);
-    const fwd = new THREE.Vector3(o1[0] - o0[0], 0, o1[1] - o0[1]).normalize();
+    const fwd = PV(o1[0] - o0[0], 0, o1[1] - o0[1]).normalize();
     const hipC = T3(W(mix(J.legs[0].hip, J.legs[1].hip, 0.5))); hipC.y *= M.hgt || 1;
     const top = T3(W(J.torsoTop));
-    const up = top.clone().sub(hipC).normalize();
-    const f2 = fwd.clone().addScaledVector(up, -fwd.dot(up)).normalize();
-    const left = new THREE.Vector3().crossVectors(up, f2).normalize();
+    const up = PV().copy(top).sub(hipC).normalize();
+    const f2 = PV().copy(fwd).addScaledVector(up, -fwd.dot(up)).normalize();
+    const left = PV().crossVectors(up, f2).normalize();
     // ποιο πόδι/χέρι είναι αριστερό (το μοντέλο έχει αριστερά = +X)
     const lg0 = T3(W(J.legs[0].hip)).sub(hipC).dot(left) > 0 ? 0 : 1;
     const ar0 = T3(W(J.arms[0].sh)).sub(top).dot(left) > 0 ? 0 : 1;
@@ -892,42 +917,42 @@
     B[0].updateWorldMatrix(false, false);
     // λεκάνη: θέση και προσανατολισμός
     const pel = B[I.pelvis];
-    const upr = new THREE.Vector3(0, 1, 0).lerp(up, 0.35).normalize(), fpel = fwd.clone().addScaledVector(upr, -fwd.dot(upr)).normalize(), lpel = new THREE.Vector3().crossVectors(upr, fpel);
-    pel.position.copy(B[0].worldToLocal(hipC.clone()));
+    const upr = PV(0, 1, 0).lerp(up, 0.35).normalize(), fpel = PV().copy(fwd).addScaledVector(upr, -fwd.dot(upr)).normalize(), lpel = PV().crossVectors(upr, fpel);
+    pel.position.copy(B[0].worldToLocal(PV().copy(hipC)));
     pel.updateWorldMatrix(false, false);
     basisBone(pel, I.pelvis, lpel, upr, fpel);
-    const sp = up.clone();
+    const sp = PV().copy(up);
     ['spine_01', 'spine_02'].forEach((n) => { B[I[n]].updateWorldMatrix(false, false); aimBone(B[I[n]], I[n], sp); });
     // στήθος: ακολουθεί τους ώμους (στροφή κορμού στο τρέξιμο)
     const shL = T3(W(J.arms[ar0].sh)), shR = T3(W(J.arms[1 - ar0].sh));
-    const lch = shL.clone().sub(shR); lch.addScaledVector(up, -lch.dot(up)).normalize();
-    const fch = new THREE.Vector3().crossVectors(lch, up).normalize();
+    const lch = PV().copy(shL).sub(shR); lch.addScaledVector(up, -lch.dot(up)).normalize();
+    const fch = PV().crossVectors(lch, up).normalize();
     B[I.spine_03].updateWorldMatrix(false, false); basisBone(B[I.spine_03], I.spine_03, lch, up, fch);
     const headP = T3(W([J.torsoTop[0], J.torsoTop[1] + 0.25 + J.nod, J.torsoTop[2] + 2.55 - J.nod * 0.3]));
-    const hd = headP.clone().sub(top).normalize().lerp(new THREE.Vector3(0, 1, 0), 0.6).normalize(); // το κεφάλι μένει πιο όρθιο
-    B[I.neck_01].updateWorldMatrix(false, false); aimBone(B[I.neck_01], I.neck_01, hd.clone().lerp(up, 0.5));
-    const fh = fwd.clone().addScaledVector(hd, -fwd.dot(hd)).normalize();
-    B[I.Head].updateWorldMatrix(false, false); basisBone(B[I.Head], I.Head, new THREE.Vector3().crossVectors(hd, fh), hd, fh);
+    const hd = PV().copy(headP).sub(top).normalize().lerp(PV(0, 1, 0), 0.6).normalize(); // το κεφάλι μένει πιο όρθιο
+    B[I.neck_01].updateWorldMatrix(false, false); aimBone(B[I.neck_01], I.neck_01, PV().copy(hd).lerp(up, 0.5));
+    const fh = PV().copy(fwd).addScaledVector(hd, -fwd.dot(hd)).normalize();
+    B[I.Head].updateWorldMatrix(false, false); basisBone(B[I.Head], I.Head, PV().crossVectors(hd, fh), hd, fh);
     // χέρια
     [['l', ar0], ['r', 1 - ar0]].forEach(([s, ai]) => {
       const a = J.arms[ai], S = T3(W(a.sh)), E = T3(W(a.el)), Hd = T3(W(a.hd));
       B[I['clavicle_' + s]].updateWorldMatrix(false, false);
-      const ua = B[I['upperarm_' + s]]; ua.updateWorldMatrix(false, false); aimBone(ua, I['upperarm_' + s], E.clone().sub(S));
-      const la = B[I['lowerarm_' + s]]; la.updateWorldMatrix(false, false); aimBone(la, I['lowerarm_' + s], Hd.clone().sub(E));
+      const ua = B[I['upperarm_' + s]]; ua.updateWorldMatrix(false, false); aimBone(ua, I['upperarm_' + s], PV().copy(E).sub(S));
+      const la = B[I['lowerarm_' + s]]; la.updateWorldMatrix(false, false); aimBone(la, I['lowerarm_' + s], PV().copy(Hd).sub(E));
       B[I['hand_' + s]].updateWorldMatrix(false, false);
     });
     // πόδια
     [['l', lg0], ['r', 1 - lg0]].forEach(([s, li]) => {
       const l = J.legs[li], H = T3(W(l.hip)), K = T3(W(l.knee)), A = T3(W(l.ank)), T = T3(W(l.toe));
-      const th = B[I['thigh_' + s]]; th.updateWorldMatrix(false, false); aimBone(th, I['thigh_' + s], K.clone().sub(H));
-      const ca = B[I['calf_' + s]]; ca.updateWorldMatrix(false, false); aimBone(ca, I['calf_' + s], A.clone().sub(K));
-      const ft = B[I['foot_' + s]]; ft.updateWorldMatrix(false, false); aimBone(ft, I['foot_' + s], T.clone().sub(A).add(new THREE.Vector3(0, -0.35, 0)));
+      const th = B[I['thigh_' + s]]; th.updateWorldMatrix(false, false); aimBone(th, I['thigh_' + s], PV().copy(K).sub(H));
+      const ca = B[I['calf_' + s]]; ca.updateWorldMatrix(false, false); aimBone(ca, I['calf_' + s], PV().copy(A).sub(K));
+      const ft = B[I['foot_' + s]]; ft.updateWorldMatrix(false, false); aimBone(ft, I['foot_' + s], PV().copy(T).sub(A).add(PV(0, -0.35, 0)));
     });
     // πάνω από το «χειροκίνητο» αποτέλεσμα, οι κινήσεις motion capture
     const dyc = clipPose(m, o, M);
     if (HUM.clips && M.wc > 0.01) {
-      const q = M.qa, w = M.wc, yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(fwd.x, fwd.z));
-      const rq = HUM.bwq[0], tmp = new THREE.Quaternion(), out = new THREE.Quaternion();
+      const q = M.qa, w = M.wc, yaw = _h.qy.setFromAxisAngle(PV(0, 1, 0), Math.atan2(fwd.x, fwd.z));
+      const rq = HUM.bwq[0], tmp = _h.qt, out = _h.qo;
       B.forEach((b, i) => {
         if (i === 0) return;
         tmp.set(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]);
@@ -935,7 +960,7 @@
         b.quaternion.slerp(tmp, w);
       });
       const py = (HUM.bwp[I.pelvis].y + dyc) * HUM.S * (M.hgt || 1);
-      const tp = B[0].worldToLocal(new THREE.Vector3(hipC.x, py, hipC.z));
+      const tp = B[0].worldToLocal(PV(hipC.x, py, hipC.z));
       pel.position.lerp(tp, w);
     }
     const z = o.z || 0;
@@ -1277,10 +1302,12 @@
       const dt = now - f.last; f.last = now;
       if (now - f.t0 > 3000 && dt < 500) {
         f.sum += dt; f.n++;
-        if (f.n >= 150) {
+        if (f.n >= (GL.pfN || 150)) {
           const avg = f.sum / f.n; f.n = 0; f.sum = 0;
-          if (avg > 34 && GL.q !== 'low') { GL.setQ('low'); }      // πρώτα χαμηλότερη ποιότητα
-          else if (avg > 48) { GL.fail('slow'); return false; }         // μετά 2D
+          // αυτόματη προσαρμογή: ένα σκαλί χαμηλότερα κάθε φορά (ULTRA → ΥΨΗΛΗ → ΜΕΣΑΙΑ → ΧΑΜΗΛΗ), μετά 2D
+          const i = GL.ORDER.indexOf(GL.q);
+          if (avg > 30 && i >= 0 && i < GL.ORDER.length - 1) { GL.setQ(GL.ORDER[i + 1]); GL.autoQ = GL.q; }
+          else if (avg > 48 && GL.q === 'low') { GL.fail('slow'); return false; }
         }
       }
     }
