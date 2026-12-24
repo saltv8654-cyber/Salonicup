@@ -509,11 +509,16 @@
         if (wantSprint) { sp += (24 + a.pac * 0.05) * clamp(p.stam / 0.3, 0.35, 1); p.stam = Math.max(0, p.stam - DT * drain * (pressing && !I.sprint ? 0.6 : 1)); p.sprinting = true; }
         else { p.stam = Math.min(p.fit, p.stam + DT * 0.24); p.sprinting = false; }
         if (b.owner === p) sp *= 0.94;
+        if (p.burst > 0) { p.burst -= DT; sp *= 1.12; }
         sp *= fitK;
         const mag = Math.min(1, Math.hypot(ix, iy));
         p.dx = ix * sp; p.dy = iy * sp;
         if (moving) { const l = Math.hypot(ix, iy); p.fx = ix / l; p.fy = iy / l; }
         p.analog = mag;
+        // JOCKEY: κοντά στον αντίπαλο κάτοχο (χωρίς σπριντ/πίεση) ο αμυντικός κοιτάει τη μπάλα και κινείται με πλάγια βήματα
+        const oc = b.owner;
+        p.jockey = !!(oc && oc.team !== T && !pressing && !p.sprinting && oc.role !== 'gk' && dist(p.x, p.y, oc.x, oc.y) < 26);
+        if (p.jockey) { const dx = oc.x - p.x, dy = oc.y - p.y, l = Math.hypot(dx, dy) || 1; p.fx = dx / l; p.fy = dy / l; p.dx *= 0.86; p.dy *= 0.86; }
       } else p.stam = Math.min(p.fit, p.stam + DT * 0.16);
 
       if (b.owner === p) {
@@ -533,6 +538,8 @@
           }
         }
         if (pressed('trick')) this.doTrick(p, true);
+        // swipe στην οθόνη: κόλπο προς την κατεύθυνση της χειρονομίας
+        if (I.swipe && !this.charging) { const sw = I.swipe; SC.input.swipe = null; this.doTrick(p, true, sw); }
         if (pressed('sw') && !this.lockCtrl) { this.charging = null; this.switchCycle(T); }
       } else if (att) {
         // η μπάλα έρχεται σε μας: πατήματα πριν φτάσει = πρώτη επαφή (one-touch)
@@ -783,7 +790,7 @@
       if (o && o.team !== p.team && o.role !== 'gk') {
         const d = Math.min(dist(p.x, p.y, o.x, o.y), dist(p.x, p.y, b.x, b.y));
         if (d < 12 && o.immune <= 0) {
-          const ch = 0.46 + ((p.attrs.def * 0.7 + p.attrs.awa * 0.3) - 60) / 160 - ((o.attrs.dri * 0.6 + o.attrs.bal * 0.4) - 60) / 200 + (dist(p.x, p.y, b.x, b.y) < 7 ? 0.15 : 0) - (d > 9 ? 0.15 : 0) - this.shield(o, p) * 1.6;
+          const ch = 0.46 + (p.jockey ? 0.07 : 0) + ((p.attrs.def * 0.7 + p.attrs.awa * 0.3) - 60) / 160 - ((o.attrs.dri * 0.6 + o.attrs.bal * 0.4) - 60) / 200 + (dist(p.x, p.y, b.x, b.y) < 7 ? 0.15 : 0) - (d > 9 ? 0.15 : 0) - this.shield(o, p) * 1.6;
           if (Math.random() < ch) {
             o.state = 'stun'; o.st = 0.4; o.fallen = false; o.s.lost++;
             if (Math.random() < 0.55) this.take(p); else { this.release(p, p.fx * 70 + rand(-20, 20), p.fy * 70 + rand(-20, 20), 0); p.kickCd = 0.12; }
@@ -823,11 +830,20 @@
     }
 
     // ---------- Κόλπα (τζαρτζαρίσματα) ----------
-    doTrick(p, human) {
+    doTrick(p, human, gest) {
       const b = this.ball;
       if (p.trickCd > 0 || b.owner !== p || p.state !== 'ok') return;
       p.trickCd = 0.9;
       const T = p.team, opp = this.other(T);
+      // χειρονομία: μπροστά = σπρώξιμο με φόρα (ή ποδιά/καπελάκι αν έχει αντίπαλο μπροστά), πίσω = drag-back, πλάγια = ψαλιδάκι
+      let gk = null;
+      if (gest) { const fl = Math.hypot(p.fx, p.fy) || 1, fw = (gest.x * p.fx + gest.y * p.fy) / fl; gk = fw > 0.6 ? 'fwd' : fw < -0.6 ? 'back' : 'side'; }
+      if (gk === 'back') {
+        // drag-back: σταματάει τη μπάλα με τη σόλα και γυρνάει (πάντα πετυχαίνει, απλά «κοστίζει» ταχύτητα)
+        p.fx = -p.fx; p.fy = -p.fy; p.vx *= 0.15; p.vy *= 0.15; p.immune = 0.35; p.pose = 'touch'; p.poseT = 0.25;
+        b.x = p.x + p.fx * 2.5; b.y = p.y + p.fy * 2.5; b.vx = p.fx * 30; b.vy = p.fy * 30; p.touchCd = 0.2;
+        this.float(p, 'DRAG-BACK', '#FF7A2F', 0.7); T.stats.tricks++; p.s.tr++; return;
+      }
       let q = null, qd = 1e9;
       opp.players.forEach((o) => { const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy); if (d < 24 && (dx * p.fx + dy * p.fy) / (d || 1) > 0.3 && d < qd) { qd = d; q = o; } });
       const skill = p.attrs ? p.attrs.dri : 58 + (T.r - 70) * 1.6;
@@ -835,6 +851,9 @@
       const I = SC.input;
       const lat = human ? I.x * -p.fy + I.y * p.fx : rand(-1, 1);
       let kind = q ? (Math.random() < 0.5 && q.role !== 'gk' ? 'nutmeg' : 'flick') : Math.abs(lat) > 0.5 ? 'stepover' : Math.random() < 0.5 ? 'roulette' : 'stepover';
+      if (gk === 'fwd' && !q) kind = 'knock';
+      if (gk === 'side') kind = q && Math.random() < 0.35 ? 'roulette' : 'stepover';
+      const glat = gest ? gest.x * -p.fy + gest.y * p.fx : 0;
       if (!ok) {
         this.release(p, p.fx * 55 + rand(-30, 30), p.fy * 55 + rand(-30, 30), 0); p.kickCd = 0.5; p.s.lost++;
         this.float(p, 'ΑΠΟΤΥΧΙΑ!', '#cfd8dc'); this.snd('laugh');
@@ -853,8 +872,12 @@
         p.pose = 'spin'; p.poseT = 0.42; p.immune = 0.55; p.vx += p.fx * 40; p.vy += p.fy * 40;
         fool(16, 0.35);
         this.float(p, 'ΡΟΥΛΕΤΑ!', '#FF7A2F');
+      } else if (kind === 'knock') {
+        // σπρώξιμο μπροστά και κυνήγι (knock-on): η μπάλα φεύγει μακριά, ο παίκτης «εκρήγνυται»
+        this.release(p, p.fx * 175, p.fy * 175, 0); b.passTo = p; p.kickCd = 0.18; p.vx += p.fx * 45; p.vy += p.fy * 45; p.burst = 0.8;
+        this.float(p, 'ΦΟΡΑ!', '#FF7A2F', 0.6);
       } else {
-        const side = lat >= 0 ? 1 : -1;
+        const side = (gest ? glat : lat) >= 0 ? 1 : -1;
         p.vx += -p.fy * side * 115; p.vy += p.fx * side * 115; p.immune = 0.4;
         fool(22, 0.4);
         this.float(p, 'ΨΑΛΙΔΑΚΙ!', '#FF7A2F');

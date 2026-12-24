@@ -3,11 +3,23 @@
   // a1..a4: οι 4 θέσεις κουμπιών ενέργειας, sw: αλλαγή παίκτη
   const I = SC.input = { x: 0, y: 0, a1: false, a2: false, a3: false, a4: false, sw: false, trick: false, sprint: false, touch: false, mode: 'att' };
   const keys = new Set();
-  const map = {
-    left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
-    a1: ['KeyX', 'KeyK'], a2: ['KeyV', 'KeyI'], a3: ['KeyB', 'KeyO'], a4: ['KeyZ', 'KeyJ'],
-    sw: ['Space', 'KeyQ'], trick: ['KeyC', 'KeyU'], sprint: ['ShiftLeft', 'ShiftRight', 'KeyL'],
+  // πλήκτρα: J πάσα · K σουτ · L κάθετη · O μακριά · I σπριντ · Space αλλαγή · U κόλπο (αλλάζουν από τις Ρυθμίσεις)
+  const DEFKEYS = { a1: 'KeyJ', a4: 'KeyK', a2: 'KeyL', a3: 'KeyO', sprint: 'KeyI', sw: 'Space', trick: 'KeyU' };
+  const ALT = { a1: ['KeyX'], a4: ['KeyZ'], a2: ['KeyV'], a3: ['KeyB'], sprint: ['ShiftLeft', 'ShiftRight'], sw: ['KeyQ'], trick: ['KeyC'] };
+  const map = { left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'] };
+  I.ACTIONS = [['a1', 'ΠΑΣΑ / ΚΛΕΨΙΜΟ'], ['a4', 'ΣΟΥΤ / ΤΑΚΛΙΝ'], ['a2', 'ΚΑΘΕΤΗ / ΠΙΕΣΗ'], ['a3', 'ΜΑΚΡΙΑ / ΣΩΜΑ'], ['sprint', 'ΣΠΡΙΝΤ'], ['sw', 'ΑΛΛΑΓΗ ΠΑΙΚΤΗ'], ['trick', 'ΚΟΛΠΟ']];
+  I.DEFKEYS = DEFKEYS;
+  I.keyFor = (k) => ((SC.settings && SC.settings.keys) || {})[k] || DEFKEYS[k];
+  I.keyName = (c) => (c || '').replace(/^Key/, '').replace(/^Digit/, '').replace('ShiftLeft', 'SHIFT').replace('ShiftRight', 'SHIFT').replace('Space', 'SPACE').replace('Arrow', '').toUpperCase();
+  // ξαναχτίζει την αντιστοίχιση (μετά από αλλαγή πλήκτρου): το επιλεγμένο πλήκτρο + τα εναλλακτικά που δεν χρησιμοποιούνται αλλού
+  I.rebuildKeys = () => {
+    const chosen = {}; Object.keys(DEFKEYS).forEach((k) => (chosen[k] = I.keyFor(k)));
+    const used = new Set(Object.values(chosen));
+    Object.keys(DEFKEYS).forEach((k) => { map[k] = [chosen[k]].concat(ALT[k].filter((c) => !used.has(c))); });
   };
+  I.rebuildKeys();
+  // «κάρφωμα» πλήκτρου από τις Ρυθμίσεις: το επόμενο πάτημα πάει στη συγκεκριμένη ενέργεια (με ανταλλαγή αν ήταν πιασμένο)
+  I.captureKey = (k, done) => { I._cap = { k, done }; };
   const LABELS = {
     att: { b1: 'ΠΑΣΑ', b2: 'ΚΑΘΕΤΗ', b3: 'ΜΑΚΡΙΑ', b4: 'ΣΟΥΤ', bSw: 'ΖΗΤΑ ΠΑΣΑ' },
     def: { b1: 'ΚΛΕΨΙΜΟ', b2: 'ΠΙΕΣΗ', b3: 'ΣΩΜΑ', b4: 'ΤΑΚΛΙΝ', bSw: 'ΑΛΛΑΓΗ' },
@@ -37,6 +49,15 @@
 
   addEventListener('keydown', (e) => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (I._cap) {
+      e.preventDefault(); const { k, done } = I._cap; I._cap = null;
+      if (e.code !== 'Escape' && !/^Arrow|^Key[WASD]$/.test(e.code)) {
+        const keys = Object.assign({}, (SC.settings.keys || {})); const cur = I.keyFor(k);
+        Object.keys(DEFKEYS).forEach((o) => { if (o !== k && I.keyFor(o) === e.code) keys[o] = cur; });
+        keys[k] = e.code; SC.settings.keys = keys; SC.saveSettings(); I.rebuildKeys();
+      }
+      return done && done();
+    }
     if (SC.match && SC.match.active && !SC.match.paused && !SC.match.demo && Object.values(map).flat().includes(e.code)) e.preventDefault();
     if (e.code === 'Escape' || e.code === 'KeyP') SC.onPauseKey && SC.onPauseKey();
     keys.add(e.code);
@@ -54,6 +75,8 @@
     ['a1', 'a2', 'a3', 'a4', 'sw', 'trick', 'sprint'].forEach((k) => { I[k] = has(k) || tb[k] || latch[k]; latch[k] = false; });
     // αυτόματο σπριντ: joystick τέρμα στην άκρη
     I.autoSprint = SC.settings.autoSprint !== false && stickMag > 0.92;
+    // χειρονομία (swipe) για κόλπο: μένει διαθέσιμη μέχρι να τη «φάει» ο αγώνας ή να περάσουν 0.4"
+    if (I.swipe && performance.now() - I.swipe.t > 400) I.swipe = null;
   };
 
   // αλλάζει ετικέτες/χρώματα των κουμπιών ανάλογα με το ποιος έχει τη μπάλα
@@ -109,6 +132,15 @@
       stickMag = l < dead ? 0 : m;
     };
     zone.addEventListener('pointermove', move);
+    // ζώνη χειρονομιών (δεξιά, πάνω από τα κουμπιά): γρήγορο swipe = κόλπο προς εκείνη την κατεύθυνση
+    const sz = document.getElementById('swipeZone');
+    if (sz) {
+      let st = null;
+      sz.addEventListener('pointerdown', (e) => { st = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; try { sz.setPointerCapture(e.pointerId); } catch (_) {} });
+      const fin = (e) => { if (!st || e.pointerId !== st.id) return; const dx = e.clientX - st.x, dy = e.clientY - st.y, l = Math.hypot(dx, dy), dt = performance.now() - st.t; st = null;
+        if (l > 28 && dt < 450) { I.swipe = { x: dx / l, y: dy / l, t: performance.now() }; if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {} } };
+      sz.addEventListener('pointerup', fin); sz.addEventListener('pointercancel', () => (st = null));
+    }
     const end = (e) => { if (e.pointerId !== sid) return; sid = null; stick = { x: 0, y: 0 }; stickMag = 0; knob.style.transform = ''; base.classList.remove('on'); };
     zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
     const bind = (id, k) => {

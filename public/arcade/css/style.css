@@ -289,3 +289,12 @@ dl{margin:0;display:grid;gap:4px;font-size:8px}dt{color:var(--lit);margin-top:8p
 .minipitch::after{content:'';position:absolute;left:50%;top:50%;width:22%;aspect-ratio:1;transform:translate(-50%,-50%);border:2px solid rgba(255,255,255,.5);border-radius:50%}
 .minipitch .d{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #fff;background:#FF7A2F;z-index:1;transition:left .25s,top .25s}
 .minipitch .d.gk{background:#ffd23f}.minipitch .d.def{background:#2ef3ff}.minipitch .d.mid{background:#b46bff}
+
+/* ζώνη χειρονομιών για κόλπα (αόρατη, πάνω από τα κουμπιά) */
+#swipeZone{position:absolute;right:0;top:14%;width:52%;bottom:calc(235px * var(--k));pointer-events:auto;touch-action:none}
+#touch.def #swipeZone{pointer-events:none}
+@media (orientation:portrait){#swipeZone{top:12%;bottom:calc(330px * var(--k));width:100%}}
+
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px}
+.keyrow{display:flex;justify-content:space-between;align-items:center;text-align:left}
+.keyrow b{min-width:64px;text-align:center;padding:4px 8px;border:2px solid currentColor;border-radius:6px}
