@@ -139,6 +139,8 @@
     tension(level) { if (!murmur || !on()) return; murmur.gain.setTargetAtTime(0.045 + level * 0.09, ac.currentTime, 0.4); },
     post() { tone(1400, 0.25, 'square', 0.08, -300); tone(2100, 0.2, 'square', 0.05, -500); },
     catch() { noise(0.08, 0.2, 600, 1); },
+    // σκάσιμο μπάλας στο χορτάρι: πιο δυνατό/βαθύ όσο πιο ψηλά έπεσε
+    bounce(p = 0.5) { if (p < 0.15) return; tone(70 + p * 40, 0.06, 'sine', 0.08 + p * 0.14, -30); noise(0.02, 0.04 + p * 0.06, 900, 1); },
     tackle() { noise(0.18, 0.15, 900, 0.7); },
     whistle(n = 1, long = false) {
       for (let i = 0; i < n; i++) {
