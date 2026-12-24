@@ -672,7 +672,7 @@
       const c = A.clips[k], raw = atob(c.q), i16 = new Int16Array(raw.length / 2);
       for (let i = 0; i < i16.length; i++) i16[i] = raw.charCodeAt(i * 2) | (raw.charCodeAt(i * 2 + 1) << 8);
       const q = new Float32Array(i16.length); for (let i = 0; i < q.length; i++) q[i] = i16[i] / 32767;
-      HUM.clips[k] = { n: c.n, T: c.T, hit: c.hit, foot: c.foot, dy: Float32Array.from(c.dy), q, nb };
+      HUM.clips[k] = { n: c.n, T: c.T, hit: c.hit, foot: c.foot, v: c.v, dy: Float32Array.from(c.dy), q, nb };
     });
   }
   // δείγμα κίνησης τη στιγμή t (γραμμική ανάμειξη καρέ) → out: τετράδες ανά κόκαλο, επιστρέφει ύψος λεκάνης
@@ -725,6 +725,7 @@
   const PROC = { cheer: 1, kneel: 1, plane: 1, shh: 1, ear: 1, fist: 1, dance: 1, shoulder: 1, tackle: 1, spin: 1, catch: 1, touch: 1 };
   GL._dbg = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o) r = { act: M.act && M.act.k, t: M.act && M.act.t, wc: M.wc, lp: M.lastPose }; }); return r; };
   GL._bones = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o && M.bones) r = M.bones.map((b) => [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w, b.position.x, b.position.y, b.position.z].map((v) => +v.toFixed(4))).flat().reduce((a, v) => a + v, 0).toFixed(3); }); return r; };
+  GL._feet = (o) => { let r = null; built && built.men.forEach((M, q) => { if (q === o && M.bones) { const I = HUM.idx, v = new THREE.Vector3(); r = ["foot_l", "foot_r"].map((n) => { M.bones[I[n]].getWorldPosition(v); return [v.x, v.y, v.z]; }); } }); return r; };
   function clipPose(m, o, M) {
     const C = HUM.clips; if (!C) return 0;
     const pose = (o.rpose ?? o.pose) || '';
@@ -743,12 +744,22 @@
     M.it = (M.it || Math.random() * 3) + M.dt;
     let dy = sampleClip(idle, M.it, M.qa, true);
     const wj = Math.min(1, Math.max(0, ((o.spd || 0) - 0.06) / 0.3));
-    // φάση βήματος πάντα θετική (η κίνηση προς τα πίσω έχει δική της κίνηση)
-    M.ph = (M.ph || 0) + Math.abs((o.phase || 0) - (M.lph ?? (o.phase || 0))); M.lph = o.phase || 0;
+    // ταχύτητα και επιτάχυνση από τη μετακίνηση (δουλεύει και στην επανάληψη και στο online)
+    if (M.dt > 0 && M.px !== undefined && Math.abs(o.x - M.px) + Math.abs(o.y - M.py) < 40) {
+      const k = Math.min(1, M.dt * 10), ox = M.mvx || 0, oy = M.mvy || 0;
+      M.mvx = ox + ((o.x - M.px) / M.dt - ox) * k; M.mvy = oy + ((o.y - M.py) / M.dt - oy) * k;
+      const ka = Math.min(1, M.dt * 6); M.ax = (M.ax || 0) + ((M.mvx - ox) / M.dt - (M.ax || 0)) * ka; M.ay = (M.ay || 0) + ((M.mvy - oy) / M.dt - (M.ay || 0)) * ka;
+    }
+    // βηματισμός που «πατάει»: ρυθμός ανάλογος της πραγματικής ταχύτητας (μεγαλύτερος διασκελισμός στο σπριντ) → όχι γλίστρημα
+    { const vNat = (jog.v || 2.5) * (HUM.S || 6) * (M.hgt || 1), vNow = Math.hypot(M.mvx || 0, M.mvy || 0), rel = vNow / vNat, strideK = Math.min(1.75, Math.max(0.9, 0.78 + 0.22 * rel));
+      M.ph = (M.ph || 0) + (rel / strideK) * ((Math.PI * 2) / jog.T) * M.dt; }
+    // κλίση σώματος: προς την επιτάχυνση/στροφή και λίγο μπροστά στο τρέξιμο
+    { const sp0 = Math.hypot(M.mvx || 0, M.mvy || 0), fxv = sp0 > 1 ? (M.mvx || 0) / sp0 : 0, fyv = sp0 > 1 ? (M.mvy || 0) / sp0 : 0;
+      let lx = (M.ax || 0) * 0.0011 + fxv * Math.min(0.09, sp0 * 0.0008), lz = (M.ay || 0) * 0.0011 + fyv * Math.min(0.09, sp0 * 0.0008);
+      const ll = Math.hypot(lx, lz), mx = o.state === 'ok' ? 0.2 : 0; if (ll > mx) { lx *= mx / ll; lz *= mx / ll; }
+      M.lx = (M.lx || 0) + (lx - (M.lx || 0)) * Math.min(1, M.dt * 8); M.lz = (M.lz || 0) + (lz - (M.lz || 0)) * Math.min(1, M.dt * 8); }
     if (wj > 0) {
       // κατεύθυνση κίνησης σε σχέση με το πού κοιτάει: μπροστά / πίσω / πλάγια (με ομαλή ανάμειξη)
-      // ταχύτητα από τη μετακίνηση (δουλεύει και στην επανάληψη και στο online)
-      if (M.dt > 0 && M.px !== undefined) { const k = Math.min(1, M.dt * 10); M.mvx = (M.mvx || 0) + ((o.x - M.px) / M.dt - (M.mvx || 0)) * k; M.mvy = (M.mvy || 0) + ((o.y - M.py) / M.dt - (M.mvy || 0)) * k; }
       const mvx = M.mvx || 0, mvy = M.mvy || 0, vv = Math.hypot(mvx, mvy), v = vv || 1, yx = o.yx ?? 1, yy = o.yy ?? 0;
       const c = (mvx * yx + mvy * yy) / v, sd = (yx * mvy - yy * mvx) / v;
       const cyc = M.ph / (Math.PI * 2);
@@ -760,6 +771,8 @@
         const add = (clip, w) => { if (w < 0.04) return; const dd = sampleClip(clip, cyc * clip.T, M.qc, true); const k = w / (W + w); mixQ(M.qb, M.qc, k, M.qb); d2 = d2 * (1 - k) + dd * k; W += w; };
         add(sd > 0 ? C.strafeR : C.strafeL, ws); add(C.jogBack, wb);
       }
+      // τερματοφύλακας: πλάγια βήματα (sidestep) όταν μετακινείται στη γραμμή
+      if (gk && vv > 6 && Math.abs(sd) > 0.6 && C.gkSide) { const dd = sampleClip(C.gkSide, cyc * C.gkSide.T, M.qc, true), k = Math.min(1, (Math.abs(sd) - 0.6) / 0.25); mixQ(M.qb, M.qc, k, M.qb); d2 = d2 * (1 - k) + dd * k; }
       mixQ(M.qa, M.qb, wj, M.qa); dy = dy * (1 - wj) + d2 * wj;
     }
     M.px = o.x; M.py = o.y;
@@ -769,7 +782,7 @@
       a.t += M.dt * a.rate;
       if (a.hold && pose === M.lastPose && a.t > a.end - 0.02) a.t = a.end - 0.02;
       const left = a.end - a.t;
-      M.actW = left <= 0 ? 0 : Math.min(1, (M.actW || 0) + M.dt / 0.07, left / 0.22);
+      M.actW = left <= 0 ? 0 : Math.min(1, (M.actW || 0) + M.dt / 0.09, left / 0.26);
       if (left <= 0) M.act = null;
       else { const d3 = sampleClip(c, a.t, M.qb, false); mixQ(M.qa, M.qb, M.actW, M.qa); dy = dy * (1 - M.actW) + d3 * M.actW; }
     }
@@ -956,7 +969,13 @@
       B.forEach((b, i) => {
         if (i === 0) return;
         tmp.set(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]);
-        if (i === I.pelvis) { out.copy(rq).invert().multiply(yaw).multiply(rq).multiply(tmp); tmp.copy(out); }
+        if (i === I.pelvis) {
+          // κλίση σώματος (στροφές/επιτάχυνση): περιστροφή γύρω από τον οριζόντιο άξονα κάθετο στην κλίση
+          const lx = M.lx || 0, lz = M.lz || 0, la = Math.hypot(lx, lz);
+          if (la > 0.002) { _h.ql = _h.ql || new THREE.Quaternion(); _h.ql.setFromAxisAngle(PV(lz / la, 0, -lx / la), la); out.copy(rq).invert().multiply(_h.ql).multiply(yaw).multiply(rq).multiply(tmp); }
+          else out.copy(rq).invert().multiply(yaw).multiply(rq).multiply(tmp);
+          tmp.copy(out);
+        }
         b.quaternion.slerp(tmp, w);
       });
       const py = (HUM.bwp[I.pelvis].y + dyc) * HUM.S * (M.hgt || 1);
