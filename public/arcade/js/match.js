@@ -401,7 +401,7 @@
       this.chantT -= DT;
       if (this.chantT <= 0 && !this.chant) {
         const c = SC.sfx.chant && SC.sfx.chant();
-        if (c) { this.chant = { name: c.name, t: c.dur }; this.chantT = c.dur + rand(8, 16); }
+        if (c) { this.chant = { name: c.name, t: c.dur, side: Math.random() < 0.6 ? 0 : 1 }; this.chantT = c.dur + rand(8, 16); }
         else this.chantT = 10;
       }
     }
@@ -1450,6 +1450,7 @@
           let ch = clamp(1.55 - sp / 560 + (p.attrs.def - 65) / 140, 0.45, 0.95);
           if (p.state === 'dive') ch *= 0.9;
           b.shot.team.stats.on++; T.stats.saves++; if (b.shot.by) b.shot.by.s.on++;
+          this.crowdEv = { k: 'save', side: T.side, t: this.t };
           this.snd('ooh');
           // ψηλή δυνατή μπάλα: γροθιά
           if (b.z > 13 && sp > 260 && Math.random() < 0.5) {
@@ -1732,7 +1733,7 @@
         const dx = b.x - ex, dy = b.y - py, d = Math.hypot(dx, dy);
         if (d < 3 && d > 0) {
           const nx = dx / d, ny = dy / d, vn = b.vx * nx + b.vy * ny;
-          if (vn < 0) { const e = rand(0.55, 0.8); b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; b.vx *= e; b.vy *= e; if (b.z > 0) b.vz += rand(-10, 25); b.side = -(b.side || 0) * 0.3; b.top = 0; b.x = ex + nx * 3; b.y = py + ny * 3; this.snd('post'); this.snd('ooh'); this.say('ΔΟΚΑΡΙ!', '', 1, '#ffffff'); this.shake = 3; }
+          if (vn < 0) { const e = rand(0.55, 0.8); b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; b.vx *= e; b.vy *= e; if (b.z > 0) b.vz += rand(-10, 25); b.side = -(b.side || 0) * 0.3; b.top = 0; b.x = ex + nx * 3; b.y = py + ny * 3; this.crowdEv = { k: 'ooh', side: b.lastTouch ? b.lastTouch.team.side : 0, t: this.t }; this.snd('post'); this.snd('ooh'); this.say('ΔΟΚΑΡΙ!', '', 1, '#ffffff'); this.shake = 3; }
         }
       }));
       // γραμμή τέρματος
@@ -1749,7 +1750,7 @@
             if (Math.random() < 0.5) { this.say('ΔΟΚΑΡΙ ΚΑΙ ΜΕΣΑ!', '', 1); b.vz = -Math.abs(b.vz) * 0.4 - 40; return this.goal(ex); }
             b.x = ex === 0 ? 1 : PW - 1; b.vx *= -rand(0.3, 0.5); b.vy *= 0.8; b.vz = -Math.abs(b.vz) * 0.4 - 30; b.z = BAR - 2;
           } else { b.x = ex === 0 ? 1 : PW - 1; b.vx *= -rand(0.3, 0.45); b.vz = Math.abs(b.vz) * 0.5 + 30; b.z = BAR + 3; }
-          this.snd('ooh'); this.say('ΟΡΙΖΟΝΤΙΟ!', '', 1); return;
+          this.crowdEv = { k: 'ooh', side: b.lastTouch ? b.lastTouch.team.side : 0, t: this.t }; this.snd('ooh'); this.say('ΟΡΙΖΟΝΤΙΟ!', '', 1); return;
         }
         this.out(ex);
       });
@@ -1788,7 +1789,7 @@
       const lt = this.ball.lastTouch;
       if (lt && lt.team === D) return this.setPiece('corner', this.other(D), ex === 0 ? 0.5 : PW - 0.5, this.ball.y < CY ? 0.5 : PH - 0.5);
       const gk = D.players[0];
-      if (this.ball.shot) { this.snd('ooh'); this.float(this.ball.shot.by || gk, 'ΑΟΥΤ!', '#cfd8dc', 0.9); }
+      if (this.ball.shot) { this.crowdEv = { k: 'ooh', side: this.ball.shot.team.side, t: this.t }; this.snd('ooh'); this.float(this.ball.shot.by || gk, 'ΑΟΥΤ!', '#cfd8dc', 0.9); }
       gk.x = ex === 0 ? 10 : PW - 10; gk.y = CY; gk.state = 'ok';
       this.take(gk); gk.hold = 0.9;
       this.ball.x = gk.x + D.dir * 5; this.ball.y = CY;

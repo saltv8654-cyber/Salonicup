@@ -256,10 +256,11 @@
   };
 
   UI.pause = () => {
-    show(`<h2 class="big">ΠΑΥΣΗ</h2><nav class="menu">${btn('go', '► ΣΥΝΕΧΕΙΑ', 'hot')}${SC.match && SC.match.teams[SC.match.human] && !SC.match.dual ? btn('tac', 'ΤΑΚΤΙΚΗ') : ''}${SC.match && SC.match.teams[SC.match.human] && SC.match.teams[SC.match.human].bench.length ? btn('subs', 'ΑΛΛΑΓΕΣ') : ''}${btn('snd', 'ΗΧΟΣ: ' + (SC.settings.sound ? 'ΝΑΙ' : 'ΟΧΙ'))}${btn('quit', 'ΕΓΚΑΤΑΛΕΙΨΗ ΑΓΩΝΑ')}</nav>`, (a) => {
+    show(`<h2 class="big">ΠΑΥΣΗ</h2><nav class="menu">${btn('go', '► ΣΥΝΕΧΕΙΑ', 'hot')}${SC.match && SC.match.teams[SC.match.human] && !SC.match.dual ? btn('tac', 'ΤΑΚΤΙΚΗ') : ''}${SC.match && SC.match.teams[SC.match.human] && SC.match.teams[SC.match.human].bench.length ? btn('subs', 'ΑΛΛΑΓΕΣ') : ''}${SC.settings.gfx === '3d' ? btn('cam', 'ΚΑΜΕΡΑ: ' + ({ tv: 'ΤΗΛΕΟΠΤΙΚΗ', wide: 'ΠΛΑΤΙΑ', dyn: 'ΔΥΝΑΜΙΚΗ' }[SC.settings.cam] || 'ΤΗΛΕΟΠΤΙΚΗ')) : ''}${btn('snd', 'ΗΧΟΣ: ' + (SC.settings.sound ? 'ΝΑΙ' : 'ΟΧΙ'))}${btn('quit', 'ΕΓΚΑΤΑΛΕΙΨΗ ΑΓΩΝΑ')}</nav>`, (a) => {
       if (a === 'go') SC.resume();
       if (a === 'subs') return UI.subs(SC.match, UI.pause);
       if (a === 'tac') return UI.tactics(SC.match, UI.pause);
+      if (a === 'cam') { const L = ['tv', 'wide', 'dyn']; SC.settings.cam = L[(L.indexOf(SC.settings.cam) + 1) % 3]; SC.saveSettings(); UI.pause(); }
       if (a === 'snd') { SC.settings.sound = !SC.settings.sound; SC.saveSettings(); if (!SC.settings.sound) SC.sfx.crowd(false); else SC.sfx.crowd(true); UI.pause(); }
       if (a === 'quit') SC.quitMatch();
     });
@@ -531,7 +532,7 @@
       <h4>ΧΕΙΡΙΣΜΟΣ</h4><div class="tabs">${opt('ctrl', 'simple', 'ΑΠΛΟΣ (2 ΚΟΥΜΠΙΑ)')}${opt('ctrl', 'full', 'ΠΛΗΡΗΣ (4 ΚΟΥΜΠΙΑ)')}</div>
       <p class="note" style="text-align:left;margin:0">Απλός: ΠΑΣΑ (κράτημα = κάθετη) και ΣΟΥΤ στην επίθεση, ΚΛΕΨΙΜΟ (κράτημα = πίεση) και ΤΑΚΛΙΝ στην άμυνα.</p>
       <h4>ΓΡΑΦΙΚΑ</h4><div class="tabs">${opt('gfx', '2d', '2D ΚΛΑΣΙΚΑ')}${opt('gfx', '3d', '3D NEON')}</div>
-      ${S.gfx === '3d' ? `<h4>ΠΟΙΟΤΗΤΑ 3D</h4><div class="tabs">${opt('gq', 'high', 'ΥΨΗΛΗ')}${opt('gq', 'low', 'ΧΑΜΗΛΗ')}</div>` : ''}
+      ${S.gfx === '3d' ? `<h4>ΠΟΙΟΤΗΤΑ 3D</h4><div class="tabs">${opt('gq', 'high', 'ΥΨΗΛΗ')}${opt('gq', 'low', 'ΧΑΜΗΛΗ')}</div><h4>ΚΑΜΕΡΑ 3D</h4><div class="tabs">${opt('cam', 'tv', 'ΤΗΛΕΟΠΤΙΚΗ')}${opt('cam', 'wide', 'ΠΛΑΤΙΑ')}${opt('cam', 'dyn', 'ΔΥΝΑΜΙΚΗ')}</div>` : ''}
       <h4>ΑΥΤΟΜΑΤΟ ΣΠΡΙΝΤ (JOYSTICK ΤΕΡΜΑ ΣΤΗΝ ΑΚΡΗ)</h4><div class="tabs">${opt('autoSprint', true, 'ΝΑΙ')}${opt('autoSprint', false, 'ΟΧΙ')}</div>
       <h4>ΔΥΣΚΟΛΙΑ</h4><div class="tabs">${opt('diff', 0, 'ΕΥΚΟΛΟ')}${opt('diff', 1, 'ΚΑΝΟΝΙΚΟ')}${opt('diff', 2, 'ΔΥΣΚΟΛΟ')}</div>
       <h4>ΗΧΟΣ</h4><div class="tabs">${opt('sound', true, 'ΝΑΙ')}${opt('sound', false, 'ΟΧΙ')}</div>
@@ -539,7 +540,7 @@
       <h4>ΕΠΑΝΑΛΗΨΗ ΓΚΟΛ</h4><div class="tabs">${opt('replay', true, 'ΝΑΙ')}${opt('replay', false, 'ΟΧΙ')}</div></div>`, (a) => {
       if (a === 'back') return UI.home();
       const [k, v] = a.split(':');
-      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' || k === 'replay' ? v === 'true' : k === 'ctrl' || k === 'gfx' || k === 'gq' ? v : +v;
+      S[k] = k === 'sound' || k === 'autoSprint' || k === 'full' || k === 'replay' ? v === 'true' : k === 'ctrl' || k === 'gfx' || k === 'gq' || k === 'cam' ? v : +v;
       if (k === 'gq' && SC.GL) SC.GL.setQ(v);
       if (k === 'gfx' && v === '3d' && SC.GL) SC.GL.enable();
       SC.saveSettings();
