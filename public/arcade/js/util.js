@@ -124,10 +124,49 @@ window.SC = window.SC || {};
       def: R(base + (role === 'def' ? 10 : role === 'gk' ? 12 : -6) + rnd(8) * 10 - 5 + cards),
     };
   };
+  // ---- Αναλυτικά χαρακτηριστικά (1–99): προκύπτουν από τα 8 βασικά + τα στατιστικά, με μικρή «προσωπικότητα» ανά παίκτη ----
+  SC.ATTRX = [
+    ['ΤΕΧΝΙΚΗ', [['ctl', 'ΚΟΝΤΡΟΛ'], ['dri', 'ΝΤΡΙΜΠΛΑ'], ['pas', 'ΠΑΣΑ'], ['sho', 'ΣΟΥΤ'], ['fin', 'ΤΕΛΕΙΩΜΑ'], ['lon', 'ΜΑΚΡΙΝΑ ΣΟΥΤ']]],
+    ['ΣΩΜΑΤΙΚΑ', [['acc', 'ΕΠΙΤΑΧΥΝΣΗ'], ['pac', 'ΤΑΧΥΤΗΤΑ'], ['str', 'ΔΥΝΑΜΗ'], ['sta', 'ΑΝΤΟΧΗ'], ['bal', 'ΙΣΟΡΡΟΠΙΑ'], ['agi', 'ΕΥΚΙΝΗΣΙΑ']]],
+    ['ΠΝΕΥΜΑΤΙΚΑ', [['posi', 'ΤΟΠΟΘΕΤΗΣΗ'], ['vis', 'ΟΡΑΣΗ'], ['rea', 'ΑΝΤΑΝΑΚΛΑΣΤΙΚΑ'], ['com', 'ΨΥΧΡΑΙΜΙΑ'], ['dec', 'ΑΠΟΦΑΣΕΙΣ'], ['awa', 'ΑΜΥΝΤΙΚΗ ΑΝΤΙΛΗΨΗ'], ['def', 'ΚΛΕΨΙΜΟ']]],
+    ['ΤΕΡΜΑΤΟΦΥΛΑΚΑΣ', [['ref', 'ΑΝΤΑΝΑΚΛΑΣΤΙΚΑ'], ['han', 'ΜΠΛΟΚΑΡΙΣΜΑ'], ['gpos', 'ΤΟΠΟΘΕΤΗΣΗ'], ['div', 'ΒΟΥΤΙΑ'], ['dis', 'ΔΙΑΝΟΜΗ']]],
+  ];
+  SC.fullAttrs = (a, role, seed) => {
+    if (a.ctl != null && a.ref != null) return a;
+    let h = 11; for (const ch of String(seed || '')) h = (h * 31 + ch.charCodeAt(0)) % 100003;
+    const n = (k, amp = 6) => ((((h * (k + 7) * 9301 + 49297) % 233280) / 233280) - 0.5) * 2 * amp;
+    const R = (v) => SC.clamp(Math.round(v), 1, 99), gk = role === 'gk';
+    const x = Object.assign({}, a);
+    x.ctl = R(a.dri * 0.55 + a.pas * 0.45 + n(1));
+    x.fin = R(a.sho + (role === 'fwd' ? 3 : -3) + n(2));
+    x.lon = R(a.sho * 0.8 + a.str * 0.2 + n(3, 8));
+    x.bal = R(100 - a.str * 0.35 + a.acc * 0.15 - 10 + n(4, 8));
+    x.agi = R(a.acc * 0.7 + x.bal * 0.3 + n(5));
+    x.posi = R((role === 'fwd' ? a.sho : a.pas) * 0.6 + a.def * 0.2 + 12 + n(6));
+    x.vis = R(a.pas + n(7, 7));
+    x.rea = R(a.acc * 0.4 + a.def * 0.3 + a.dri * 0.3 + n(8));
+    x.com = R(a.sho * 0.4 + a.dri * 0.4 + a.str * 0.2 + n(9));
+    x.dec = R(a.pas * 0.5 + a.def * 0.3 + a.dri * 0.2 + n(10));
+    x.awa = R(a.def + (role === 'def' ? 3 : -2) + n(11));
+    // τερματοφύλακας: από την «άμυνα» του (για τους παίκτες γηπέδου χαμηλές τιμές)
+    const gb = gk ? a.def : a.def * 0.45;
+    x.ref = R(gb + (gk ? a.acc * 0.08 : 0) + n(12));
+    x.han = R(gb + n(13));
+    x.gpos = R(gb + n(14));
+    x.div = R(gb * 0.85 + a.acc * 0.15 + n(15));
+    x.dis = R((gk ? a.pas * 0.5 + gb * 0.5 : a.pas * 0.5) + n(16));
+    return x;
+  };
+
   // παλιές αποθηκεύσεις καριέρας είχαν 5 χαρακτηριστικά: τα υπόλοιπα συμπληρώνονται
   SC.fillAttrs = (a) => Object.assign({ acc: a.pac || 55, str: 55, def: 50 }, a);
+  // συνολικός βαθμός 1–99 ανά θέση (με τα αναλυτικά χαρακτηριστικά όταν υπάρχουν)
   SC.ovr = (a, role) => {
-    const w = role === 'gk' ? { def: 3, acc: 1, str: 1, pas: 0.5 } : role === 'def' ? { def: 2.2, str: 1.4, pac: 1, pas: 1, sta: 1, acc: 0.8 } : { sho: 2, dri: 1.5, pac: 1.3, acc: 1, pas: 1, sta: 0.5 };
+    const full = a.ctl != null;
+    const w = role === 'gk' ? (full ? { ref: 2, han: 1.6, gpos: 1.6, div: 1.6, dis: 0.6, rea: 0.6 } : { def: 3, acc: 1, str: 1, pas: 0.5 })
+      : role === 'def' ? (full ? { def: 2, awa: 2, str: 1.2, pac: 0.8, pas: 0.8, rea: 0.8, posi: 0.5, ctl: 0.5 } : { def: 2.2, str: 1.4, pac: 1, pas: 1, sta: 1, acc: 0.8 })
+      : role === 'mid' ? { pas: 2, vis: 1.6, ctl: 1.4, dri: 1.2, dec: 1, sta: 1, sho: 0.6, def: 0.5 }
+      : full ? { fin: 2, sho: 1.2, dri: 1.4, ctl: 1.1, pac: 1.2, acc: 1, posi: 1.2, com: 0.8 } : { sho: 2, dri: 1.5, pac: 1.3, acc: 1, pas: 1, sta: 0.5 };
     let s = 0, n = 0; Object.keys(w).forEach((k) => { s += (a[k] || 50) * w[k]; n += w[k]; });
     return Math.round(s / n);
   };

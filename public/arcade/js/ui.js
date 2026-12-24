@@ -110,12 +110,15 @@
       const side = (t, si) => {
         const me = human === si, list = squads[si];
         const rk = (i) => (i === 0 ? 'gk' : i < 3 ? 'def' : 'fwd');
-        const ov = (p, i) => SC.ovr(SC.playerAttrs(t, p, rk(Math.min(i, 4))), rk(Math.min(i, 4)));
+        const ov = (p, i) => { const r = rk(Math.min(i, 4)); return SC.ovr(SC.fullAttrs(SC.playerAttrs(t, p, r), r, t.id + '|' + p.name), r); };
         const teamOvr = Math.round(list.slice(0, 5).reduce((n, p, i) => n + ov(p, i), 0) / 5);
         const row = (p, i) => me
           ? `<button class="lu ${p.pro ? 'pro' : ''} ${sel === i ? 'sel' : ''}" data-a="L:${i}"><span>${i < 5 ? ROLE[i] : 'ΠΑΓ'}</span>${p.num != null ? E(p.num) : ''} ${E(SC.up(p.name))}${p.goals ? `<small>${p.goals}Γ ${p.ast || 0}Α</small>` : '<small></small>'}<em class="po">${ov(p, i)}</em></button>`
           : `<li class="${p.pro ? 'pro' : ''}"><span>${i < 5 ? ROLE[i] : 'ΠΑΓ'}</span>${p.num != null ? E(p.num) : ''} ${E(SC.up(p.name))}<em class="po">${ov(p, i)}</em></li>`;
-        const card = me && sel !== null && list[sel] ? (() => { const a = SC.playerAttrs(t, list[sel], rk(Math.min(sel, 4))); return `<div class="pattr"><b>${E(SC.up(list[sel].name))}</b>${SC.ATTR8.map(([k, l]) => `<span>${l.slice(0, 4)}<i style="width:${a[k]}%"></i><em>${a[k]}</em></span>`).join('')}</div>`; })() : '';
+        // κάρτα παίκτη: συνολικός βαθμός και αναλυτικά χαρακτηριστικά ανά ομάδα (τερματοφύλακας: μόνο τα δικά του + βασικά)
+        const card = me && sel !== null && list[sel] ? (() => { const r = rk(Math.min(sel, 4)), a = SC.fullAttrs(SC.playerAttrs(t, list[sel], r), r, t.id + '|' + list[sel].name);
+          const groups = SC.ATTRX.filter(([g]) => (r === 'gk') === (g === 'ΤΕΡΜΑΤΟΦΥΛΑΚΑΣ') || g === 'ΣΩΜΑΤΙΚΑ');
+          return `<div class="pattr"><b>${E(SC.up(list[sel].name))} · ${SC.ovr(a, r)}</b>${groups.map(([g, ks]) => `<small>${g}</small>` + ks.map(([k, l]) => `<span>${l.slice(0, 5)}<i style="width:${a[k]}%"></i><em>${a[k]}</em></span>`).join('')).join('')}</div>`; })() : '';
         return `
         <div class="side">
           ${logo(t, 'big')}

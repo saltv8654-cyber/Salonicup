@@ -1319,6 +1319,8 @@
     if (built.st.material.map !== built.crowd[fr]) built.st.material.map = built.crowd[fr];
     // παίκτες
     built.men.forEach((M, o) => {
+      // αποβολή: ο παίκτης φεύγει από το γήπεδο
+      if (o.offField) { M.g.visible = false; return; }
       // μετά από αλλαγή παίκτη (άλλο νούμερο/εμφάνιση) ξαναφτιάχνουμε το 3D μοντέλο του
       if (M.key !== manKey(o)) { built.root.remove(M.g); M = HUM.ready ? human(o) : man(o); built.men.set(o, M); built.root.add(M.g); }
       if (M.human) poseHuman(m, o, M); else pose(m, o, M);
