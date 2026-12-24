@@ -18,10 +18,7 @@
     if (GL.loading) return GL.loading;
     GL.loading = new Promise((res) => {
       const go = () => { try { init(); GL.ok = true; loadHuman(); res(true); } catch (e) { console.warn('3D init', e); GL.fail('init'); res(false); } };
-      if (window.THREE) return go();
-      const s = document.createElement('script');
-      s.src = 'js/three.min.js'; s.onload = go; s.onerror = () => { GL.fail('load'); res(false); };
-      document.head.appendChild(s);
+      loadThree().then(go, () => { GL.fail('load'); res(false); });
     });
     return GL.loading;
   };
@@ -34,6 +31,20 @@
   GL.hide = () => { if (cv) cv.style.display = 'none'; };
   GL.setQ = (q) => { GL.q = q; if (renderer) { lights.sun.castShadow = q !== 'low'; resize(); } };
 
+  // βασικά κοινά (χωρίς οθόνη αγώνα): γεωμετρίες, για να δουλεύει και η προεπισκόπηση της καριέρας
+  function initCore() {
+    THREE = window.THREE;
+    if (geo.cyl) return;
+    const cyl = new THREE.CylinderGeometry(1, 1, 1, 7, 1);
+    geo = {
+      cyl, sph: new THREE.SphereGeometry(1, 12, 9), cap: new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      torso: new THREE.CylinderGeometry(1, 0.82, 1, 10, 1), plane: new THREE.PlaneGeometry(1, 1), ring: new THREE.RingGeometry(3.2, 4.1, 28),
+    };
+  }
+  const loadThree = () => GL._three || (GL._three = new Promise((res, rej) => {
+    if (window.THREE) return res();
+    const s = document.createElement('script'); s.src = 'js/three.min.js'; s.onload = () => res(); s.onerror = rej; document.head.appendChild(s);
+  }));
   function init() {
     THREE = window.THREE;
     cv = document.createElement('canvas');
@@ -57,11 +68,7 @@
     // προβολείς ως πραγματικά φώτα: δίνουν γυαλάδα στο «βρεγμένο» χορτάρι
     lights.pts = LAMPS.map(([x, y]) => { const l = new THREE.PointLight(0xffffff, 0.3, 1000, 1); l.position.set(x, 150, y); scene.add(l); return l; });
     initPost();
-    const cyl = new THREE.CylinderGeometry(1, 1, 1, 7, 1);
-    geo = {
-      cyl, sph: new THREE.SphereGeometry(1, 12, 9), cap: new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      torso: new THREE.CylinderGeometry(1, 0.82, 1, 10, 1), plane: new THREE.PlaneGeometry(1, 1), ring: new THREE.RingGeometry(3.2, 4.1, 28),
-    };
+    initCore();
     resize();
     addEventListener('resize', resize);
   }
@@ -140,7 +147,7 @@
     return mats.get(k);
   };
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-  const tex = (c, rep) => { const t = new THREE.CanvasTexture(c); t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); } return t; };
+  const tex = (c, rep) => { const t = new THREE.CanvasTexture(c); t.anisotropy = (renderer || GL._pvR) ? Math.min(4, (renderer || GL._pvR).capabilities.getMaxAnisotropy()) : 1; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); } return t; };
 
   // ---------- γήπεδο ----------
   const MX0 = -60, MX1 = PW + 60, MY0 = -22, MY1 = PH + 40, PX = 3;
@@ -320,7 +327,7 @@
     const t = tex(c); texCache.set(k, t); return t;
   }
   const pmat = (o) => new THREE.MeshPhongMaterial(Object.assign({ shininess: 8, specular: new THREE.Color('#0c0c0c') }, o));
-  const manKey = (o) => (o.num ?? '') + '|' + (o.look ? o.look.skin + o.look.hair + o.look.style : '') + '|' + (o.kit ? o.kit.shirt : '');
+  const manKey = (o) => (o.num ?? '') + '|' + (o.look ? o.look.skin + o.look.hair + o.look.style + o.look.beard + o.look.boots + JSON.stringify(o.look.body || '') : '') + '|' + (o.kit ? o.kit.shirt + o.kit.pat : '') + '|' + (o.name || '');
   function man(o) {
     bodyGeo();
     const g = new THREE.Group(), kit = o.kit || { shirt: '#111', second: '#ffd23f', shorts: '#111', socks: '#111' }, look = o.look || {};
@@ -614,7 +621,10 @@
     // κάθε παίκτης λίγο διαφορετικός: ύψος και σωματότυπος (σταθερά για τον ίδιο παίκτη)
     let hs = 0; for (const ch of String(o.name || '') + (o.num || 0)) hs = (hs * 31 + ch.charCodeAt(0)) >>> 0;
     const rnd = (k) => ((hs >>> k) % 1000) / 1000;
-    const hgt = 0.95 + rnd(0) * 0.1, slim = 0.84 + rnd(3) * 0.13, slimZ = 0.86 + rnd(7) * 0.12;
+    let hgt = 0.95 + rnd(0) * 0.1, slim = 0.84 + rnd(3) * 0.13, slimZ = 0.86 + rnd(7) * 0.12;
+    // ο ήρωας της καριέρας: ύψος και σωματότυπος που διάλεξε ο παίκτης
+    const bd = o.look && o.look.body;
+    if (bd) { hgt = [0.95, 1, 1.05][bd.h ?? 1]; slim = [0.84, 0.91, 0.99][bd.b ?? 1]; slimZ = [0.86, 0.92, 0.99][bd.b ?? 1]; }
     const opt = { slim, slimZ };
     const mesh = new THREE.SkinnedMesh(H.geo.body, kitMat(o, opt));
     mesh.add(bones[0]);
@@ -722,6 +732,51 @@
     const z = o.z || 0;
     M.shadow.position.set(o.x, 0.06, o.y + 0.6); const sc = 6.5 * Math.max(0.4, 1 - z / 40); M.shadow.scale.set(sc, sc * 0.7, 1);
   }
+
+  // ================= ΠΡΟΕΠΙΣΚΟΠΗΣΗ ΗΡΩΑ (ΚΑΡΙΕΡΑ) =================
+  // Ένας μικρός δικός της renderer (εκτός οθόνης), που ζωγραφίζεται στον καμβά της σελίδας.
+  GL.preview = (cv2d, getO) => {
+    const tok = (GL._pvTok = (GL._pvTok || 0) + 1);
+    loadThree().then(() => {
+      initCore();
+      if (!HUM.loading) loadHuman();
+      return HUM.loading;
+    }).then(() => {
+      if (!HUM.ready || tok !== GL._pvTok) return;
+      if (!GL._pvR) {
+        GL._pvR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+        const sc = (GL._pvS = new THREE.Scene());
+        sc.add(new THREE.HemisphereLight(0xffffff, 0x334433, 0.75));
+        const d = new THREE.DirectionalLight(0xfff2e0, 0.65); d.position.set(30, 60, 50); sc.add(d);
+        const r = new THREE.DirectionalLight(0x7fd8ff, 0.35); r.position.set(-40, 30, -50); sc.add(r);
+        GL._pvC = new THREE.PerspectiveCamera(26, 120 / 170, 1, 400);
+      }
+      const R = GL._pvR, S = GL._pvS, C = GL._pvC;
+      const W = cv2d.width, H = cv2d.height;
+      R.setPixelRatio(1); R.setSize(W, H, false);
+      C.aspect = W / H; C.updateProjectionMatrix();
+      // ένας ήρωας κάθε φορά στη σκηνή προεπισκόπησης
+      if (GL._pvM) { S.remove(GL._pvM.g); GL._pvM = null; }
+      let M = null, key = '';
+      const ctx = cv2d.getContext('2d');
+      const loop = (now) => {
+        if (tok !== GL._pvTok || !cv2d.isConnected) return;
+        const o = getO(), t = now / 1000;
+        const k = manKey(o);
+        if (k !== key) { if (M) S.remove(M.g); M = human(o); key = k; S.add(M.g); GL._pvM = M; }
+        const a = t * 0.6;
+        o.yx = Math.sin(a); o.yy = Math.cos(a); o.x = 0; o.y = 0; o.spd = 0; o.phase = 0; o.pose = ''; o.state = 'ok';
+        poseHuman({ t }, o, M);
+        M.shadow.visible = true;
+        C.position.set(0, 11, 44); C.lookAt(0, 7.2, 0);
+        R.render(S, C);
+        cv2d._gl3 = true; ctx.clearRect(0, 0, W, H); ctx.drawImage(R.domElement, 0, 0, W, H);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }).catch(() => {});
+    return true;
+  };
 
   // ---------- μπάλα ----------
   function ballMesh() {

@@ -523,12 +523,20 @@
   const DEF_DRAFT = () => ({ name: '', num: 10, pos: 'ΕΠΙΘΕΤΙΚΟΣ', look: { skin: SC.SKINS[1], hair: SC.HAIRS[0], style: 0, boots: '#111111' }, attrs: { pac: 55, acc: 55, sho: 55, pas: 55, dri: 55, str: 55, sta: 55, def: 55 } });
   const START_TOTAL = 55 * 8 + 30, START_MAX = 80;
   let previewTok = 0;
+  // 3D προεπισκόπηση του ήρωα (ίδιο μοντέλο με τον αγώνα 3D)· αν δεν υπάρχει WebGL, η κλασική 2D
+  const hasGL = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } })();
   function startPreview(cv, prof, kitSrc) {
     const tok = ++previewTok;
     const kit = SC.kitFor(kitSrc ? SC.baseKit(kitSrc) : { shirt: '#E05B1F', second: '#0B0B0E', pat: 'solid' }, false);
+    if (hasGL && SC.GL && SC.GL.preview) {
+      cv.width = 240; cv.height = 340;
+      const o = { team: { side: 0 }, kit, look: prof.look, num: prof.num, name: prof.name || 'pro' };
+      SC.GL.preview(cv, () => Object.assign(o, { look: prof.look, num: prof.num, name: prof.name || 'pro' }));
+      // μέχρι να φορτώσει το 3D, δείχνει το 2D
+    }
     const fake = { t: 0, txt: () => {} };
     const loop = (now) => {
-      if (tok !== previewTok || !cv.isConnected) return;
+      if (tok !== previewTok || !cv.isConnected || cv._gl3) return;
       const t = now / 1000; fake.t = t;
       SC.R.preview(cv, { yx: Math.cos(t * 0.8), yy: Math.sin(t * 0.8), phase: t * 7, spd: 0.55, kit, look: prof.look, num: prof.num }, fake);
       requestAnimationFrame(loop);
@@ -559,6 +567,8 @@
             <div class="tabs">${SC.HAIR_STYLES.map((h, i) => `<button class="tab ${d.look.style === i ? 'on' : ''}" data-a="style:${i}">${h}</button>`).join('')}</div>
             <h4>ΓΕΝΙΑ</h4><div class="tabs"><button class="tab ${!d.look.beard ? 'on' : ''}" data-a="beard:0">ΟΧΙ</button><button class="tab ${d.look.beard ? 'on' : ''}" data-a="beard:1">ΝΑΙ</button></div>
             <h4>ΠΑΠΟΥΤΣΙΑ</h4><div class="sws">${sw('boots', ['#111111', '#f4f4f4', '#E05B1F', '#1f6fe0', '#d4d400'], d.look.boots)}</div>
+            <h4>ΥΨΟΣ</h4><div class="tabs">${['ΚΟΝΤΟΣ', 'ΜΕΤΡΙΟΣ', 'ΨΗΛΟΣ'].map((l, i) => `<button class="tab ${(d.look.body ? d.look.body.h : 1) === i ? 'on' : ''}" data-a="bh:${i}">${l}</button>`).join('')}</div>
+            <h4>ΣΩΜΑΤΟΤΥΠΟΣ</h4><div class="tabs">${['ΛΕΠΤΟΣ', 'ΑΘΛΗΤΙΚΟΣ', 'ΔΥΝΑΤΟΣ'].map((l, i) => `<button class="tab ${(d.look.body ? d.look.body.b : 1) === i ? 'on' : ''}" data-a="bb:${i}">${l}</button>`).join('')}</div>
             <h4>ΧΑΡΑΚΤΗΡΙΣΤΙΚΑ · ΔΙΑΘΕΣΙΜΟΙ ΠΟΝΤΟΙ: <span class="pts" id="ptsLeft">${left}</span></h4>
             ${sliders(d.attrs, 40, () => START_MAX)}
           </div>
@@ -572,11 +582,12 @@
         if (k === 'style') d.look.style = +v;
         if (k === 'beard') d.look.beard = v === '1';
         if (k === 'boots') d.look.boots = ['#111111', '#f4f4f4', '#E05B1F', '#1f6fe0', '#d4d400'][+v];
+        if (k === 'bh' || k === 'bb') { d.look.body = Object.assign({ h: 1, b: 1 }, d.look.body); d.look.body[k === 'bh' ? 'h' : 'b'] = +v; }
         if (k === 'at') { const n = d.attrs[v] + +w; if (n >= 40 && n <= START_MAX && (+w < 0 || sum() < START_TOTAL)) d.attrs[v] = n; }
         save();
         if (k === 'next') {
           if (!d.name.trim()) return render('ΓΡΑΨΕ ΟΝΟΜΑ ΓΙΑ ΤΟΝ ΠΑΙΚΤΗ ΣΟΥ');
-          const prof = { name: d.name.trim(), num: SC.clamp(Math.round(+d.num) || 10, 1, 99), pos: d.pos, look: Object.assign({}, d.look), attrs: Object.assign({}, d.attrs) };
+          const prof = { name: d.name.trim(), num: SC.clamp(Math.round(+d.num) || 10, 1, 99), pos: d.pos, look: Object.assign({ body: { h: 1, b: 1 } }, d.look), attrs: Object.assign({}, d.attrs) };
           return UI.pickTeam({ leagueId: SC.leagues[0].id, tabs: true, title: 'ΣΕ ΠΟΙΑ ΟΜΑΔΑ ΘΑ ΠΑΙΞΕΙΣ;', back: UI.proCreate, onPick: (t) => { const c = CR().create(prof, t.id); CR().save(c); SC.store.del('proDraft'); UI.proHub(); } });
         }
         render();
